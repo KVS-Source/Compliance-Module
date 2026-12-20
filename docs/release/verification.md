@@ -1,5 +1,9 @@
 # Delivery verification and change report
 
+A later isolated check, started from `8263dfa`, is recorded in
+[submission-verification-2026-12-15.md](submission-verification-2026-12-15.md).
+This document remains the record of the 2026-10-08 delivery.
+
 Verification: 2026-10-08–2026-10-09. Source baseline: `51ed36e54332f0dd90166b356d4a0d3680877833`.
 Prepared on `release/genbioca-delivery`; no push, merge or deployment performed.
 This report supersedes historical milestone counts for this delivery.
