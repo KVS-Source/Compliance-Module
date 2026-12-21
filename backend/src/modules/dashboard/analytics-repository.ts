@@ -1,5 +1,15 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import {
+  AUDIT_SCHEDULE_REGISTER_CODE,
+  loadAuditSchedule,
+  summariseAuditSchedule,
+} from "../registers/audit-schedule.js";
 import { isFrameworkActiveInScope } from "./framework-scope.js";
+import {
+  companyAdoptsFramework,
+  companyScopeStatus,
+  loadCompanyFrameworkScopes,
+} from "../frameworks/company-scope.js";
 
 /**
  * Live dashboard analytics.
@@ -20,6 +30,12 @@ import { isFrameworkActiveInScope } from "./framework-scope.js";
 const TREND_PERIOD_LIMIT = 12;
 const LIST_LIMIT = 8;
 const DUE_SOON_DAYS = 30;
+/**
+ * Audits the dashboard lists per state. Capped per state rather than overall so
+ * a long overdue backlog cannot push every upcoming audit off the panel; the
+ * counts always cover the whole schedule.
+ */
+const AUDIT_PANEL_LIMIT_PER_STATE = 5;
 const POLICY_REVIEW_HORIZON_DAYS = 90;
 const DAY_MS = 86_400_000;
 
@@ -77,6 +93,59 @@ export const capaAgingBucket = (
   if (daysOverdue >= 1) return "OVERDUE_1_30";
   if (daysOverdue >= -30) return "DUE_SOON";
   return "SCHEDULED";
+};
+
+/** An ISO date (`YYYY-MM-DD`), the form the CAPA register's filters accept. */
+const isoDate = (value: Date) => value.toISOString().slice(0, 10);
+
+/** `now` shifted by a number of days overdue, as an ISO date. */
+const dueDateAtDaysOverdue = (now: Date, daysOverdue: number) =>
+  isoDate(new Date(now.getTime() - daysOverdue * DAY_MS));
+
+/**
+ * The CAPA due-date window one aging band counted.
+ *
+ * The bounds mirror `capaAgingBucket` exactly, including that its cascading
+ * comparisons make "Overdue 61–90 days" the half-open range 61–89: the band a
+ * CAPA 90 days overdue falls into is `OVERDUE_90_PLUS`. Deriving the filter
+ * here rather than in the UI is what keeps the drill-through showing the same
+ * rows the bar counted.
+ *
+ * `NO_DUE_DATE` has no window; it is expressed as its own flag because an
+ * absent due date cannot be described by a date range.
+ */
+export const capaAgingBucketFilter = (
+  key: CapaAgingBucketKey,
+  now: Date,
+): { dueFrom?: string; dueTo?: string; noDueDate?: true } => {
+  switch (key) {
+    case "OVERDUE_90_PLUS":
+      return { dueTo: dueDateAtDaysOverdue(now, 90) };
+    case "OVERDUE_61_90":
+      return {
+        dueFrom: dueDateAtDaysOverdue(now, 89),
+        dueTo: dueDateAtDaysOverdue(now, 61),
+      };
+    case "OVERDUE_31_60":
+      return {
+        dueFrom: dueDateAtDaysOverdue(now, 60),
+        dueTo: dueDateAtDaysOverdue(now, 31),
+      };
+    case "OVERDUE_1_30":
+      return {
+        dueFrom: dueDateAtDaysOverdue(now, 30),
+        dueTo: dueDateAtDaysOverdue(now, 1),
+      };
+    case "DUE_SOON":
+      return {
+        dueFrom: dueDateAtDaysOverdue(now, 0),
+        dueTo: dueDateAtDaysOverdue(now, -30),
+      };
+    case "SCHEDULED":
+      return { dueFrom: dueDateAtDaysOverdue(now, -31) };
+    case "NO_DUE_DATE":
+      return { noDueDate: true };
+  }
 };
 
 /**
@@ -202,29 +271,50 @@ export class DashboardAnalyticsRepository {
    * count is carried alongside so an unmapped framework is visibly unmapped.
    */
   async frameworkCompliance(tenantId: string, filters: AnalyticsFilters) {
-    const frameworks = await this.db.framework.findMany({
-      where: {
-        status: "ACTIVE",
-        ...(filters.frameworkId ? { id: filters.frameworkId } : {}),
-      },
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        version: true,
-        scopeStatus: true,
-        _count: { select: { rules: true } },
-      },
-      orderBy: [{ code: "asc" }, { version: "asc" }],
-    });
-    const inScopeFrameworks = frameworks.filter((framework) =>
-      isFrameworkActiveInScope(framework.scopeStatus),
-    );
+    const [frameworks, scopes] = await Promise.all([
+      this.db.framework.findMany({
+        where: {
+          status: "ACTIVE",
+          ...(filters.frameworkId ? { id: filters.frameworkId } : {}),
+        },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          version: true,
+          scopeStatus: true,
+          _count: { select: { rules: true } },
+        },
+        orderBy: [{ code: "asc" }, { version: "asc" }],
+      }),
+      // This Company's own adoption and scope decisions. A framework with no
+      // recorded decision stays adopted with the catalogue's scope status —
+      // the default `modules/frameworks/company-scope.ts` applies (F02).
+      loadCompanyFrameworkScopes(this.db, tenantId),
+    ]);
+    const inScopeFrameworks = frameworks
+      .map((framework) => ({
+        ...framework,
+        scopeStatus: companyScopeStatus(
+          scopes,
+          framework.id,
+          framework.scopeStatus,
+        ),
+      }))
+      .filter(
+        (framework) =>
+          isFrameworkActiveInScope(framework.scopeStatus) &&
+          companyAdoptsFramework(scopes, framework.id),
+      );
     if (inScopeFrameworks.length === 0) return [];
     const frameworkIds = inScopeFrameworks.map((framework) => framework.id);
     const controlScope: Prisma.ControlFrameworkWhereInput = {
       tenantId,
       frameworkId: { in: frameworkIds },
+      // Only active mappings count: removing a framework from a Control
+      // soft-deactivates the mapping row rather than deleting it, and a retired
+      // mapping must not keep inflating coverage.
+      isActive: true,
       control: { archivedAt: null, lifecycleStatus: "ACTIVE" },
     };
     const [mapped, implemented, openGaps] = await Promise.all([
@@ -338,7 +428,39 @@ export class DashboardAnalyticsRepository {
       key: bucket.key,
       label: bucket.label,
       count: counts.get(bucket.key) ?? 0,
+      // The due-date window this band counted, so the dashboard can open the
+      // CAPA register on exactly these rows without restating the boundaries.
+      // Derived from `capaAgingBucket` itself, which is what keeps the
+      // drill-through and the count from drifting apart.
+      filter: capaAgingBucketFilter(bucket.key, now),
     }));
+  }
+
+  /**
+   * The audit calendar: counts across the whole schedule, and the open audits
+   * worth acting on — up to five of each state, in calendar order (most overdue
+   * first, then those under way, then the soonest upcoming). History is counted
+   * but not listed; this is an action panel, not an archive. `configured` is
+   * false for a Company that has no audit schedule, so the dashboard can say so
+   * instead of "no audits".
+   */
+  async auditSchedule(tenantId: string, now: Date) {
+    const { configured, items } = await loadAuditSchedule(
+      this.db,
+      tenantId,
+      now,
+    );
+    return {
+      configured,
+      registerCode: AUDIT_SCHEDULE_REGISTER_CODE,
+      counts: summariseAuditSchedule(items),
+      items: (["OVERDUE", "IN_PROGRESS", "UPCOMING"] as const).flatMap(
+        (state) =>
+          items
+            .filter((item) => item.state === state)
+            .slice(0, AUDIT_PANEL_LIMIT_PER_STATE),
+      ),
+    };
   }
 
   /** Most recent risks raised from a KPI actual breaching its threshold. */

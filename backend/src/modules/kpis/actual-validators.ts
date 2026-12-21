@@ -75,3 +75,26 @@ export const kpiActualListSchema = paginationSchema.extend({
 });
 
 export type KpiActualListQuery = z.infer<typeof kpiActualListSchema>;
+
+/** POST /kpi-actuals/:id/revisions — propose a correction to an approved actual. */
+export const proposeKpiActualRevisionSchema = z
+  .object({
+    actualValue: measuredDecimalSchema,
+    reason: z.string().trim().min(1).max(2_000),
+    comments: nullableBoundedText(2_000),
+  })
+  .strict();
+
+export type ProposeKpiActualRevisionBody = z.infer<
+  typeof proposeKpiActualRevisionSchema
+>;
+
+export const kpiActualRevisionListSchema = paginationSchema.extend({
+  status: z
+    .enum(["PENDING_APPROVAL", "APPROVED", "REJECTED", "WITHDRAWN"])
+    .optional(),
+});
+
+export type KpiActualRevisionListQuery = z.infer<
+  typeof kpiActualRevisionListSchema
+>;

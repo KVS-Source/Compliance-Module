@@ -1,3 +1,8 @@
+import {
+  companyAdoptsFramework,
+  companyScopeStatus,
+  loadCompanyFrameworkScopes,
+} from "../frameworks/company-scope.js";
 import type { Prisma } from "@prisma/client";
 import { type PrismaClient } from "@prisma/client";
 
@@ -275,7 +280,12 @@ export class DashboardSummaryRepository {
     return { total, active, approvedVersions, draftVersions };
   }
 
-  async frameworks(filters: SummaryFilters) {
+  /**
+   * Catalogue frameworks this Company has adopted, each carrying the
+   * Company's own scope status (review finding F02).
+   */
+  async frameworks(tenantId: string, filters: SummaryFilters) {
+    const scopes = await loadCompanyFrameworkScopes(this.db, tenantId);
     const frameworks = await this.db.framework.findMany({
       where: {
         status: "ACTIVE",
@@ -292,7 +302,16 @@ export class DashboardSummaryRepository {
       },
       orderBy: { code: "asc" },
     });
-    return frameworks;
+    return frameworks
+      .filter((framework) => companyAdoptsFramework(scopes, framework.id))
+      .map((framework) => ({
+        ...framework,
+        scopeStatus: companyScopeStatus(
+          scopes,
+          framework.id,
+          framework.scopeStatus,
+        ),
+      }));
   }
 
   /** Gap and CAPA load by department, for the dashboard breakdown. */

@@ -113,6 +113,12 @@ export const buildRiskListWhere = (
     ...(query.kpiRiskClass ? { kpiRiskClass: query.kpiRiskClass } : {}),
     ...(query.generalLevel ? { generalLevel: query.generalLevel } : {}),
     ...(query.ownerId ? { ownerId: query.ownerId } : {}),
+    ...(query.inherentLikelihood !== undefined
+      ? { inherentLikelihood: query.inherentLikelihood }
+      : {}),
+    ...(query.inherentImpact !== undefined
+      ? { inherentImpact: query.inherentImpact }
+      : {}),
   };
 
   if (query.status) {

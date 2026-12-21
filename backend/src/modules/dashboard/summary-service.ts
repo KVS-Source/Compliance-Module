@@ -6,6 +6,7 @@ import type {
 } from "./summary-repository.js";
 import type { DashboardSummaryQuery } from "./validators.js";
 import { isFrameworkActiveInScope } from "./framework-scope.js";
+import { AUDIT_SCHEDULE_REGISTER_CODE } from "../registers/audit-schedule.js";
 
 const may = (permissions: readonly string[], permission: string) =>
   permissions.includes("*") || permissions.includes(permission);
@@ -107,7 +108,7 @@ export class DashboardSummaryService {
         ? this.repository.policies(tenantId)
         : Promise.resolve(null),
       may(permissions, "frameworks:read")
-        ? this.repository.frameworks(filters)
+        ? this.repository.frameworks(tenantId, filters)
         : Promise.resolve(null),
       may(permissions, "organisation:read")
         ? this.repository.departmentBreakdown(tenantId, now)
@@ -129,7 +130,7 @@ export class DashboardSummaryService {
         ? this.legacy.organisation(tenantId)
         : Promise.resolve(null),
       may(permissions, "frameworks:read")
-        ? this.legacy.frameworks()
+        ? this.legacy.frameworks(tenantId)
         : Promise.resolve(null),
     ]);
 
@@ -143,6 +144,7 @@ export class DashboardSummaryService {
       capasDueSoon,
       policiesDueForReview,
       genrac,
+      auditSchedule,
     ] = await Promise.all([
       may(permissions, "kpis:read")
         ? this.analytics.kpiTrend(tenantId, filters)
@@ -170,6 +172,9 @@ export class DashboardSummaryService {
         : Promise.resolve(null),
       may(permissions, "integrations:read")
         ? this.analytics.genracStatus(tenantId)
+        : Promise.resolve(null),
+      may(permissions, "registers:read")
+        ? this.analytics.auditSchedule(tenantId, now)
         : Promise.resolve(null),
     ]);
 
@@ -280,6 +285,7 @@ export class DashboardSummaryService {
         recentKpiRisks,
         capasDueSoon,
         policiesDueForReview,
+        auditSchedule,
         actionQueue: buildActionQueue({
           pendingEvidenceReview: evidence?.pendingReview ?? null,
           pendingKpiApprovals: kpis?.pendingApproval ?? null,
@@ -287,6 +293,7 @@ export class DashboardSummaryService {
           overdueGaps: gaps?.overdue ?? null,
           openGaps: gaps?.open ?? null,
           policiesOverdueForReview: policiesDueForReview?.overdue ?? null,
+          overdueAudits: auditSchedule?.counts.overdue ?? null,
         }),
         genrac,
       },
@@ -309,6 +316,8 @@ export const buildActionQueue = (counts: {
   overdueGaps: number | null;
   openGaps: number | null;
   policiesOverdueForReview: number | null;
+  /** Optional so callers that predate the audit calendar still compile. */
+  overdueAudits?: number | null;
 }): ActionQueueItem[] => {
   const candidates: ActionQueueItem[] = [
     {
@@ -350,6 +359,15 @@ export const buildActionQueue = (counts: {
       count: counts.openGaps ?? 0,
       to: "/compliance/gaps",
       tone: "amber",
+    },
+    {
+      key: "audit-overdue",
+      label: "Audits past their planned date",
+      description:
+        "Planned or scheduled audits whose planned end date has passed without closure.",
+      count: counts.overdueAudits ?? 0,
+      to: `/compliance/operational-registers/${AUDIT_SCHEDULE_REGISTER_CODE}`,
+      tone: "red",
     },
     {
       key: "policy-review",

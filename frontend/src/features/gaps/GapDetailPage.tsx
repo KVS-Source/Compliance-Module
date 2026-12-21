@@ -13,6 +13,7 @@ import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { Modal } from "../../components/feedback/Modal";
 import { PageHeader } from "../../components/feedback/PageHeader";
+import { ConnectedRecordsTree } from "../../components/traceability/ConnectedRecordsTree";
 import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
@@ -96,6 +97,15 @@ export function GapDetailPage() {
       <section className="card deadline-section"><header className="card-head"><div><h2>Closure Evidence</h2><p>Approved evidence with an uploaded file is required for closure.</p></div><Link className="btn btn-secondary" to="/evidence"><LinkIcon size={15} /> Evidence library</Link></header><div className="card-pad">{gap.evidence.length ? <div className="deadline-link-list">{gap.evidence.map((evidence) => <Link key={evidence.linkId} to={`/evidence/${evidence.id}`}><span><strong>{evidence.title}</strong><small className="mono">{evidence.code} · {evidence.file.available ? "File available" : "Metadata only"}</small></span><Badge>{evidence.lifecycleStatus}</Badge></Link>)}</div> : <p className="muted">No closure evidence linked.</p>}</div></section>
 
       <section className="card deadline-actions"><div><h2>Workflow actions</h2></div><div className="button-row">{hasPermission("gaps:write") && gap.status !== "CLOSED" ? <button className="btn btn-secondary" type="button" onClick={() => setOwnerOpen(true)}><UserRound size={15} /> Assign owner</button> : null}{hasPermission("gaps:close") && gap.status !== "CLOSED" ? <button className="btn btn-primary" type="button" onClick={() => setClosing(true)}><CheckCircle2 size={15} /> Close Gap</button> : null}{hasPermission("gaps:close") && gap.status === "CLOSED" ? <button className="btn btn-secondary" type="button" onClick={() => setReopening(true)}><RefreshCw size={15} /> Reopen Gap</button> : null}</div></section>
+
+      <ConnectedRecordsTree
+        entityType="GAP"
+        entityId={gap.id}
+        refreshKey={version}
+        title="Connected Records"
+        description="Source framework, rule, control, checkpoint, linked CAPAs, and closure evidence."
+        quietOnError
+      />
 
       <RecordCommentsPanel entityType="GAP" entityId={gap.id} />
 

@@ -53,6 +53,13 @@ export const capaListSchema = paginationSchema
     code: z.string().trim().min(1).max(64).optional(),
     priority: capaPrioritySchema.optional(),
     status: capaStatusSchema.optional(),
+    /**
+     * Coarse lifecycle, mirroring the Risk register's filter of the same name:
+     * `open` is every status except CLOSED and CANCELLED, which is what the
+     * dashboard's CAPA aging bands count. A specific `status` is more precise,
+     * so it wins and `lifecycle` is ignored for status filtering.
+     */
+    lifecycle: z.enum(["open", "closed", "all"]).optional(),
     gapId: z.string().uuid().optional(),
     ownerId: z.string().uuid().optional(),
     departmentId: z.string().uuid().optional(),
@@ -67,6 +74,15 @@ export const capaListSchema = paginationSchema
       .optional(),
     dueFrom: dateSchema.optional(),
     dueTo: dateSchema.optional(),
+    /**
+     * CAPAs with no recorded due date. The dashboard's "No due date recorded"
+     * aging band counts exactly these, and an absent date cannot be expressed
+     * as a `dueFrom`/`dueTo` window, so it needs its own filter.
+     */
+    noDueDate: z
+      .union([z.literal("true"), z.literal("false"), z.boolean()])
+      .transform((value) => value === true || value === "true")
+      .optional(),
     ...listOrderFields([
       "code",
       "title",

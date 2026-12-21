@@ -529,16 +529,14 @@
 .page {
   max-width: 1600px;
   margin: 0 auto;
-  animation: page-in var(--duration) var(--ease-out) both;
+  animation: page-in var(--duration) var(--ease-out);
 }
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 .page-head {
@@ -846,7 +844,10 @@
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 760px;
+  min-width: 640px;
+}
+.data-table.data-table-compact {
+  min-width: 0;
 }
 .data-table caption {
   position: absolute;
@@ -874,6 +875,71 @@
   color: var(--grey-700);
   font-size: 14px;
   vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.data-table th.actions-col,
+.data-table td.actions-col {
+  width: 1%;
+  white-space: nowrap;
+  position: sticky;
+  right: 0;
+  background: var(--surface, #fff);
+  box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.18);
+}
+.data-table th.actions-col {
+  background: var(--grey-50);
+  z-index: 2;
+}
+.data-table tbody tr:hover td.actions-col {
+  background: var(--grey-50);
+}
+.tiny-btn {
+  padding: 0;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+}
+.mobile-only {
+  display: none;
+}
+.mobile-cards {
+  gap: 12px;
+}
+.mobile-card {
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+}
+.mobile-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.mobile-card-head h3 {
+  margin: 4px 0 0;
+  font-size: 15px;
+}
+.mobile-card-meta {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.mobile-card-meta dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.mobile-card-meta dd {
+  margin: 0;
+  font-size: 14px;
+}
+@media (max-width: 768px) {
+  .desktop-only {
+    display: none;
+  }
+  .mobile-only {
+    display: grid;
+  }
 }
 .data-table tbody tr:hover {
   background: var(--grey-50);
@@ -1639,4 +1705,470 @@
   width: 16px;
   height: 16px;
   cursor: pointer;
+}
+
+/* Toggle switch — framework activation and other single-record on/off state. */
+.toggle-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.toggle-switch {
+  appearance: none;
+  border: 0;
+  /* The track is 22px tall; the padding lifts the tappable area to 28px, above
+     the 24px minimum target size, without making the switch look larger. */
+  padding: 3px 0;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+  border-radius: 999px;
+}
+.toggle-switch:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+}
+.toggle-switch-track {
+  display: block;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--grey-300);
+  border: 1px solid var(--grey-400);
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+.toggle-switch.is-on .toggle-switch-track {
+  background: var(--green-600);
+  border-color: var(--green-600);
+}
+.toggle-switch-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 2px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+  transform: translateX(0);
+  transition: transform 120ms ease;
+}
+.toggle-switch.is-on .toggle-switch-thumb {
+  transform: translateX(16px);
+}
+.toggle-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.toggle-switch-state {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 68px;
+}
+.toggle-switch-state.is-on {
+  color: var(--green-600);
+}
+/* Reduced motion: state must still be legible, so only the movement goes. */
+@media (prefers-reduced-motion: reduce) {
+  .toggle-switch-track,
+  .toggle-switch-thumb {
+    transition: none;
+  }
+}
+
+/* Framework scope summary above the Framework Master register. */
+.framework-scope-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.framework-scope-bar strong {
+  display: block;
+  font-size: 15px;
+}
+.framework-scope-bar p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  max-width: 68ch;
+}
+.framework-scope-bar .field {
+  min-width: 232px;
+  margin: 0;
+}
+
+/* Notice shown when a dashboard drill-through applied filters the register's
+   own filter bar has no control for. */
+.assessment-filter-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--grey-300);
+  border-left: 3px solid var(--blue-600);
+  border-radius: var(--radius-md);
+  background: var(--grey-50);
+  font-size: 13px;
+}
+
+/* Dashboard drill-through: chart marks that open a filtered register. */
+.hbar-link,
+.legend-link,
+.grouped-bar-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+.legend-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.grouped-bar-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+}
+.hbar-link:hover,
+.legend-link:hover,
+.grouped-bar-link:hover {
+  background: var(--grey-100);
+}
+.hbar-link:focus-visible,
+.legend-link:focus-visible,
+.grouped-bar-link:focus-visible,
+.heatmap-cell-link:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+}
+.heatmap-cell-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.heatmap-cell-link:hover {
+  box-shadow: inset 0 0 0 2px var(--grey-900);
+}
+
+/* Declared framework mapping chips (KPI catalogue and KPI detail). */
+.mapping-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mapping-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--grey-300);
+  border-radius: 999px;
+  background: var(--grey-50);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.mapping-chip-label {
+  font-weight: 600;
+}
+.mapping-chip-clauses {
+  color: var(--text-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+.mapping-chip.is-link:hover {
+  border-color: var(--blue-600);
+  background: var(--grey-100);
+}
+.mapping-chip.is-link:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+}
+
+/* Connected Records expandable tree */
+.connected-tree-card {
+  overflow: hidden;
+}
+.connected-tree-head {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.connected-tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.btn-sm {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.connected-tree-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--grey-200);
+  border-bottom: 1px solid var(--grey-200);
+  background: var(--grey-50);
+}
+.connected-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--grey-300);
+  background: #fff;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.connected-summary-pill.tone-blue {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.connected-summary-pill.tone-amber {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+}
+.connected-summary-pill.tone-grey {
+  border-color: var(--grey-300);
+  background: var(--grey-100);
+  color: var(--text-muted);
+}
+.connected-tree-body {
+  padding: 16px;
+}
+.connected-tree-root-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--grey-200);
+  border-left: 3px solid var(--blue-600);
+  border-radius: var(--radius-md);
+  background: var(--grey-50);
+  margin-bottom: 12px;
+}
+.connected-tree-root-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.connected-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 22px;
+  border-left: 1px dashed var(--grey-300);
+}
+.connected-tree-root-list {
+  padding-left: 0;
+  border-left: none;
+}
+.connected-tree-item {
+  margin: 4px 0;
+}
+.connected-tree-item.is-group > .connected-tree-row {
+  background: var(--grey-50);
+  border-color: var(--grey-200);
+}
+.connected-tree-item.is-restricted > .connected-tree-row {
+  opacity: 0.78;
+}
+.connected-tree-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.connected-tree-row:hover {
+  background: var(--grey-50);
+  border-color: var(--grey-200);
+}
+.connected-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  padding: 0;
+  border: 1px solid var(--grey-300);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.connected-tree-chevron:hover {
+  border-color: var(--blue-600);
+  color: var(--blue-600);
+}
+.connected-tree-chevron:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+}
+.connected-tree-chevron-spacer {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+}
+.connected-node-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: var(--radius-sm);
+  background: var(--grey-100);
+  color: var(--text-muted);
+}
+.connected-node-icon.tone-green {
+  background: #ecfdf5;
+  color: #047857;
+}
+.connected-node-icon.tone-blue {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.connected-node-icon.tone-amber {
+  background: #fffbeb;
+  color: #b45309;
+}
+.connected-node-icon.tone-red {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.connected-node-icon.tone-purple {
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+.connected-node-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.connected-node-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 1.45;
+}
+.connected-edge-label {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--text-muted);
+  background: var(--grey-100);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.connected-node-kind {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+.connected-node-code {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.connected-group-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.connected-node-title {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.connected-node-link {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--blue-700, #1d4ed8);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+.connected-node-link:hover {
+  color: var(--blue-600);
+}
+.connected-node-link:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.connected-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--grey-200);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.connected-node-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.connected-tree-empty {
+  margin: 4px 0 8px 34px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-left: 2px solid var(--grey-200);
+}
+
+@media (max-width: 768px) {
+  .connected-tree-body {
+    padding: 12px;
+  }
+  .connected-tree-list {
+    padding-left: 14px;
+  }
+  .connected-tree-root-list {
+    padding-left: 0;
+  }
+  .connected-tree-row {
+    padding: 6px 6px;
+  }
+  .connected-tree-empty {
+    margin-left: 18px;
+  }
 }

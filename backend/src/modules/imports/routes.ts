@@ -3,6 +3,7 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import {
   asyncHandler,
+  permissionAllowed,
   permit,
   validate,
 } from "../../common/middleware/http.js";
@@ -158,7 +159,13 @@ export const importRoutes = (service: WorkbookImportService) => {
         req.auth!.tenantId,
         req.auth!.userId,
         String(req.params.importId),
-        typeof req.id === "string" ? { requestId: req.id } : {},
+        {
+          ...(typeof req.id === "string" ? { requestId: req.id } : {}),
+          mayPublishCatalogue: permissionAllowed(
+            req.auth!.permissions,
+            "catalogue:publish",
+          ),
+        },
       );
       return ok(res, report);
     }),

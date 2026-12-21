@@ -19,6 +19,7 @@ import { frameworkApi } from "../../services/frameworkApi";
 import { reportApi } from "../../services/submissionApi";
 import { registerApi, type RegisterType } from "../../services/registerApi";
 import type { Department, Framework } from "../../types/api";
+import { REPORT_LINK_COLUMN, reportRowRoute } from "../../utils/entityRoutes";
 
 /** Filter vocabularies. Values must match Prisma enums exactly. */
 const STATUS_OPTIONS: Record<
@@ -102,7 +103,7 @@ const cell = (value: unknown) => {
  */
 export function ReportViewPage() {
   const { reportKey = "" } = useParams();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { contextVersion } = useTenant();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -532,18 +533,37 @@ export function ReportViewPage() {
                     </tr>
                   </thead>
                   <tbody data-testid="report-rows">
-                    {data.rows.slice(0, 200).map((row, index) => (
-                      <tr key={`${String(row[data.columns[0]!.key])}-${index}`}>
-                        {data.columns.map((column) => (
-                          <td
-                            key={column.key}
-                            className={column.numeric ? "numeric" : undefined}
-                          >
-                            {cell(row[column.key])}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
+                    {data.rows.slice(0, 200).map((row, index) => {
+                      // One column per report carries the link to the record
+                      // behind the row; absent, the row is plain text.
+                      const linkColumn =
+                        REPORT_LINK_COLUMN[data.key] ?? data.columns[0]!.key;
+                      const to = reportRowRoute(data.key, row, hasPermission);
+                      return (
+                        <tr
+                          key={`${String(row[data.columns[0]!.key])}-${index}`}
+                        >
+                          {data.columns.map((column) => (
+                            <td
+                              key={column.key}
+                              className={column.numeric ? "numeric" : undefined}
+                            >
+                              {to && column.key === linkColumn ? (
+                                <Link
+                                  className="link-text"
+                                  to={to}
+                                  aria-label={`Open ${String(row[column.key])}`}
+                                >
+                                  {cell(row[column.key])}
+                                </Link>
+                              ) : (
+                                cell(row[column.key])
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

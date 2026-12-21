@@ -38,6 +38,15 @@ const analyticsQuerySchema = z
   })
   .strict();
 
+const definitionParamsSchema = z.object({ definitionId: z.string().uuid() });
+
+const traceabilityQuerySchema = z
+  .object({
+    definitionId: z.string().uuid().optional(),
+    period: z.string().trim().min(1).max(48).optional(),
+  })
+  .strict();
+
 export const kpiCatalogueRoutes = (service: KpiCatalogueService) => {
   const router = Router();
 
@@ -49,8 +58,15 @@ export const kpiCatalogueRoutes = (service: KpiCatalogueService) => {
     permit("frameworks:read"),
     permit("policies:read"),
     permit("risk:read"),
+    validate(traceabilityQuerySchema, "query"),
     asyncHandler(async (req: Request, res: Response) =>
-      ok(res, await service.traceability(req.auth!.tenantId)),
+      ok(
+        res,
+        await service.traceability(
+          req.auth!.tenantId,
+          req.query as { definitionId?: string; period?: string },
+        ),
+      ),
     ),
   );
 
@@ -59,6 +75,23 @@ export const kpiCatalogueRoutes = (service: KpiCatalogueService) => {
     permit("kpis:read"),
     asyncHandler(async (req: Request, res: Response) =>
       ok(res, await service.catalogue(req.auth!.tenantId)),
+    ),
+  );
+
+  // One KPI for its detail page. A path segment under /catalogue, so it cannot
+  // shadow /traceability, /frequencies or /analytics.
+  router.get(
+    "/catalogue/:definitionId",
+    permit("kpis:read"),
+    validate(definitionParamsSchema, "params"),
+    asyncHandler(async (req: Request, res: Response) =>
+      ok(
+        res,
+        await service.definitionDetail(
+          req.auth!.tenantId,
+          String(req.params.definitionId),
+        ),
+      ),
     ),
   );
 

@@ -175,10 +175,11 @@ export const policyImporter: SheetImporter = {
         });
       }
 
-      const frameworkId = context.frameworks.resolvePrimary(
+      // Every framework the workbook declares for the policy, not just the
+      // first: `DPDPA 2023; GDPR; HIPAA` is three mappings.
+      for (const frameworkId of context.frameworks.resolveAll(
         payload.frameworkReference,
-      );
-      if (frameworkId) {
+      )) {
         await context.tx.policyFramework.upsert({
           where: {
             tenantId_policyVersionId_frameworkId: {

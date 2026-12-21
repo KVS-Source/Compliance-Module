@@ -105,7 +105,15 @@ export function RiskRegisterPage() {
     viewQuery,
     applyView,
   } = useRegisterQueryState({
-      keys: ["q", "lifecycle", "status", "kpiRiskClass", "generalLevel"],
+      keys: [
+        "q",
+        "lifecycle",
+        "status",
+        "kpiRiskClass",
+        "generalLevel",
+        "inherentLikelihood",
+        "inherentImpact",
+      ],
       defaults: { lifecycle: "active" },
     });
   const appliedSearch = values.q ?? "";
@@ -113,6 +121,16 @@ export function RiskRegisterPage() {
   const status = (values.status ?? "") as RiskStatus | "";
   const kpiRiskClass = (values.kpiRiskClass ?? "") as KpiRiskClass | "";
   const generalLevel = (values.generalLevel ?? "") as GeneralRiskLevel | "";
+  // Heat-map drill-through coordinates. Parsed defensively: a hand-edited URL
+  // must narrow the register or be ignored, never send a bad value to the API.
+  const assessmentParam = (raw: string | undefined) => {
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5
+      ? parsed
+      : undefined;
+  };
+  const inherentLikelihood = assessmentParam(values.inherentLikelihood);
+  const inherentImpact = assessmentParam(values.inherentImpact);
   const { draftSearch, setDraftSearch } = useDebouncedSearchParam(
     appliedSearch,
     updateParams,
@@ -128,6 +146,8 @@ export function RiskRegisterPage() {
         status: status || undefined,
         kpiRiskClass: kpiRiskClass || undefined,
         generalLevel: generalLevel || undefined,
+        ...(inherentLikelihood !== undefined ? { inherentLikelihood } : {}),
+        ...(inherentImpact !== undefined ? { inherentImpact } : {}),
         orderBy: orderBy || undefined,
         order: orderBy ? order : undefined,
       }),
@@ -140,6 +160,8 @@ export function RiskRegisterPage() {
       status,
       kpiRiskClass,
       generalLevel,
+      inherentLikelihood,
+      inherentImpact,
       orderBy,
       order,
       listVersion,
@@ -161,6 +183,8 @@ export function RiskRegisterPage() {
     Boolean(status) ||
     Boolean(kpiRiskClass) ||
     Boolean(generalLevel) ||
+    inherentLikelihood !== undefined ||
+    inherentImpact !== undefined ||
     lifecycle === "closed";
 
   return (
@@ -200,6 +224,33 @@ export function RiskRegisterPage() {
         currentQuery={viewQuery}
         onApply={applyView}
       />
+
+      {inherentLikelihood !== undefined || inherentImpact !== undefined ? (
+        // Arriving from a dashboard heat-map cell applies a filter the filter
+        // bar below has no control for, so it is stated and cleared here
+        // rather than silently narrowing the register.
+        <div className="assessment-filter-notice" data-testid="risk-assessment-filter">
+          <span>
+            Showing risks assessed at
+            {inherentLikelihood !== undefined
+              ? ` likelihood ${inherentLikelihood}`
+              : " any likelihood"}
+            {inherentImpact !== undefined
+              ? ` × impact ${inherentImpact}`
+              : " × any impact"}
+            .
+          </span>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={() =>
+              updateParams({ inherentLikelihood: "", inherentImpact: "" })
+            }
+          >
+            Clear assessment filter
+          </button>
+        </div>
+      ) : null}
 
       <form
         className="filter-bar"

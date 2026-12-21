@@ -170,7 +170,16 @@ export const organisationImporter: SheetImporter = {
   },
 };
 
-/** `05_Frameworks_Master`. Frameworks are a global shared master with no tenant. */
+/**
+ * `05_Frameworks_Master`.
+ *
+ * Frameworks are a global shared master with no tenant, but the sheet's
+ * Status and Scope columns are one Company's decisions. They are written to
+ * that Company's `tenant_frameworks` row only; a Company workbook never edits
+ * the shared framework, so one Company's certificate can never become another
+ * Company's (review finding F02). A framework missing from the catalogue is
+ * created only by a catalogue steward's import (`catalogue:publish`).
+ */
 export const frameworksImporter: SheetImporter = {
   key: "frameworks",
 
@@ -213,38 +222,130 @@ export const frameworksImporter: SheetImporter = {
         description: string | null;
         active: boolean;
       };
-      const existing = await context.tx.framework.findUnique({
+      let framework = await context.tx.framework.findUnique({
         where: {
           code_version: { code: payload.code, version: payload.version },
         },
         select: { id: true },
       });
-      const framework = await context.tx.framework.upsert({
+      let createdShared = false;
+      if (!framework) {
+        if (!context.mayPublishCatalogue) {
+          results.push({
+            rowNumber: row.rowNumber,
+            outcome: "SKIPPED",
+            destinationTable: "frameworks",
+            destinationRecordId: null,
+            note:
+              `Framework ${payload.code} ${payload.version} is not in the shared catalogue. ` +
+              "Only a catalogue steward can add it; rows that cite it will not resolve.",
+          });
+          continue;
+        }
+        framework = await context.tx.framework.create({
+          data: {
+            code: payload.code,
+            name: payload.code,
+            version: payload.version,
+            description: payload.description,
+            status: "ACTIVE",
+          },
+          select: { id: true },
+        });
+        createdShared = true;
+      }
+      context.frameworks.register(payload.code, framework.id);
+
+      const decision = await context.tx.tenantFramework.findUnique({
         where: {
-          code_version: { code: payload.code, version: payload.version },
+          tenantId_frameworkId: {
+            tenantId: context.tenantId,
+            frameworkId: framework.id,
+          },
+        },
+        select: {
+          id: true,
+          isActive: true,
+          scopeStatus: true,
+          scopeStatement: true,
+        },
+      });
+      const unchanged =
+        decision !== null &&
+        decision.isActive === payload.active &&
+        decision.scopeStatus === payload.scopeStatus &&
+        decision.scopeStatement === payload.description;
+      if (unchanged) {
+        results.push({
+          rowNumber: row.rowNumber,
+          outcome: createdShared ? "CREATED" : "UNCHANGED",
+          destinationTable: "tenant_frameworks",
+          destinationRecordId: decision.id,
+        });
+        continue;
+      }
+      const now = new Date();
+      const activeChanged =
+        decision === null || decision.isActive !== payload.active;
+      const saved = await context.tx.tenantFramework.upsert({
+        where: {
+          tenantId_frameworkId: {
+            tenantId: context.tenantId,
+            frameworkId: framework.id,
+          },
         },
         update: {
-          name: payload.code,
-          description: payload.description,
+          isActive: payload.active,
           scopeStatus: payload.scopeStatus,
-          status: payload.active ? "ACTIVE" : "DISABLED",
+          scopeStatement: payload.description,
+          ...(activeChanged
+            ? payload.active
+              ? { activatedAt: now }
+              : { deactivatedAt: now }
+            : {}),
+          updatedById: context.actorUserId,
         },
         create: {
-          code: payload.code,
-          name: payload.code,
-          version: payload.version,
-          description: payload.description,
+          tenantId: context.tenantId,
+          frameworkId: framework.id,
+          isActive: payload.active,
           scopeStatus: payload.scopeStatus,
-          status: payload.active ? "ACTIVE" : "DISABLED",
+          scopeStatement: payload.description,
+          ...(payload.active ? { activatedAt: now } : { deactivatedAt: now }),
+          notes: "Recorded from the Company's workbook import.",
+          updatedById: context.actorUserId,
         },
         select: { id: true },
       });
-      context.frameworks.register(payload.code, framework.id);
+      await context.tx.auditEvent.create({
+        data: {
+          tenantId: context.tenantId,
+          userId: context.actorUserId,
+          action: "FRAMEWORK_SCOPE_IMPORTED",
+          entityType: "FRAMEWORK",
+          entityId: framework.id,
+          metadata: {
+            importBatchId: context.batchId,
+            framework: `${payload.code} ${payload.version}`,
+            previous: decision
+              ? {
+                  isActive: decision.isActive,
+                  scopeStatus: decision.scopeStatus,
+                }
+              : null,
+            isActive: payload.active,
+            scopeStatus: payload.scopeStatus,
+          },
+        },
+      });
       results.push({
         rowNumber: row.rowNumber,
-        outcome: existing ? "UPDATED" : "CREATED",
-        destinationTable: "frameworks",
-        destinationRecordId: framework.id,
+        outcome: decision ? "UPDATED" : "CREATED",
+        destinationTable: "tenant_frameworks",
+        destinationRecordId: saved.id,
+        ...(createdShared
+          ? { note: "Added to the shared catalogue by a catalogue steward." }
+          : {}),
       });
     }
     return results;
@@ -312,44 +413,79 @@ export const frameworkRulesImporter: SheetImporter = {
       );
       if (!frameworkId) {
         // The framework master is imported first, so an unresolved reference
-        // means the workbook cites a framework it never declared.
+        // means the workbook cites a framework it never declared, or one the
+        // catalogue does not hold.
         results.push({
           rowNumber: row.rowNumber,
           outcome: "SKIPPED",
           destinationTable: "framework_rules",
           destinationRecordId: null,
+          note: `Framework "${payload.frameworkReference}" is not in the catalogue, so the rule cannot be placed.`,
         });
         continue;
       }
-      const existing = await context.tx.frameworkRule.findUnique({
-        where: { frameworkId_code: { frameworkId, code: payload.code } },
-        select: { id: true },
-      });
       // The checkpoint text doubles as the rule title; the full sentence is
       // kept in description so nothing is lost to truncation.
-      const title = payload.title.slice(0, 180);
-      const rule = await context.tx.frameworkRule.upsert({
+      const fields = {
+        title: payload.title.slice(0, 180),
+        description: payload.title,
+        clauseRef: payload.clauseRef,
+        theme: payload.theme,
+        criticality: payload.criticality,
+        frequency: payload.frequency,
+      };
+      const existing = await context.tx.frameworkRule.findUnique({
         where: { frameworkId_code: { frameworkId, code: payload.code } },
-        update: {
-          title,
-          description: payload.title,
-          clauseRef: payload.clauseRef,
-          theme: payload.theme,
-          criticality: payload.criticality,
-          frequency: payload.frequency,
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          clauseRef: true,
+          theme: true,
+          criticality: true,
+          frequency: true,
         },
-        create: {
-          frameworkId,
-          code: payload.code,
-          title,
-          description: payload.title,
-          clauseRef: payload.clauseRef,
-          theme: payload.theme,
-          criticality: payload.criticality,
-          frequency: payload.frequency,
-        },
-        select: { id: true },
       });
+      const sameAsCatalogue =
+        existing !== null &&
+        (Object.keys(fields) as (keyof typeof fields)[]).every(
+          (field) => existing[field] === fields[field],
+        );
+      if (existing && sameAsCatalogue) {
+        context.frameworkRules.set(payload.code, existing.id);
+        results.push({
+          rowNumber: row.rowNumber,
+          outcome: "UNCHANGED",
+          destinationTable: "framework_rules",
+          destinationRecordId: existing.id,
+        });
+        continue;
+      }
+      // Rules are the shared catalogue every Company reads. A Company
+      // workbook that disagrees with it is reported, not applied (F02).
+      if (!context.mayPublishCatalogue) {
+        if (existing) context.frameworkRules.set(payload.code, existing.id);
+        results.push({
+          rowNumber: row.rowNumber,
+          outcome: "SKIPPED",
+          destinationTable: "framework_rules",
+          destinationRecordId: existing?.id ?? null,
+          note: existing
+            ? `Rule ${payload.code} differs from the shared catalogue; the catalogue was not changed. Ask a catalogue steward to publish the revision.`
+            : `Rule ${payload.code} is not in the shared catalogue; only a catalogue steward can add it.`,
+        });
+        continue;
+      }
+      const rule = existing
+        ? await context.tx.frameworkRule.update({
+            where: { id: existing.id },
+            data: fields,
+            select: { id: true },
+          })
+        : await context.tx.frameworkRule.create({
+            data: { ...fields, frameworkId, code: payload.code },
+            select: { id: true },
+          });
       context.frameworkRules.set(payload.code, rule.id);
       results.push({
         rowNumber: row.rowNumber,

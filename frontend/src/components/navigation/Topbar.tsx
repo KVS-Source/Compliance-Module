@@ -40,6 +40,9 @@ export function Topbar({
   const { showToast } = useToast();
   const navigate = useNavigate();
   const headerRef = useRef<HTMLElement>(null);
+  const quickAddTriggerRef = useRef<HTMLButtonElement>(null);
+  const quickAddMenuRef = useRef<HTMLDivElement>(null);
+  const quickAddOpenRef = useRef(false);
   const [search, setSearch] = useState("");
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -60,6 +63,18 @@ export function Topbar({
   }, []);
 
   useEffect(() => {
+    quickAddOpenRef.current = quickAddOpen;
+    if (quickAddOpen) {
+      window.requestAnimationFrame(() => {
+        const first = quickAddMenuRef.current?.querySelector<HTMLButtonElement>(
+          '[role="menuitem"]',
+        );
+        first?.focus();
+      });
+    }
+  }, [quickAddOpen]);
+
+  useEffect(() => {
     const closePopovers = (event: PointerEvent) => {
       if (
         headerRef.current &&
@@ -74,11 +89,15 @@ export function Topbar({
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        const restoreQuickAddFocus = quickAddOpenRef.current;
         setSearch("");
         setMobileSearchOpen(false);
         setNotificationsOpen(false);
         setProfileOpen(false);
         setQuickAddOpen(false);
+        if (restoreQuickAddFocus) {
+          quickAddTriggerRef.current?.focus();
+        }
       }
     };
     document.addEventListener("pointerdown", closePopovers);
@@ -389,6 +408,7 @@ export function Topbar({
             setMobileSearchOpen((value) => !value);
             setNotificationsOpen(false);
             setProfileOpen(false);
+            setQuickAddOpen(false);
             setSearch("");
           }}
         >
@@ -397,25 +417,58 @@ export function Topbar({
         {quickAddGroups.length > 0 ? (
           <div className="quick-add-wrap">
             <button
+              ref={quickAddTriggerRef}
               className="btn btn-primary quick-add"
               type="button"
               data-testid="quick-add-trigger"
+              aria-label="Quick Add"
               aria-haspopup="menu"
               aria-expanded={quickAddOpen}
+              aria-controls="quick-add-menu"
               onClick={() => {
                 setQuickAddOpen((open) => !open);
+                setMobileSearchOpen(false);
                 setNotificationsOpen(false);
                 setProfileOpen(false);
               }}
             >
-              <Plus size={16} />
+              <Plus size={16} aria-hidden="true" />
               <span>Quick Add</span>
             </button>
             {quickAddOpen ? (
               <div
+                ref={quickAddMenuRef}
+                id="quick-add-menu"
                 className="popover quick-add-menu"
                 role="menu"
+                aria-label="Quick Add"
                 data-testid="quick-add-menu"
+                onKeyDown={(event) => {
+                  const items = Array.from(
+                    quickAddMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+                      '[role="menuitem"]',
+                    ) ?? [],
+                  );
+                  if (items.length === 0) return;
+                  const currentIndex = items.indexOf(
+                    document.activeElement as HTMLButtonElement,
+                  );
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    items[(currentIndex + 1 + items.length) % items.length]?.focus();
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    items[(currentIndex - 1 + items.length) % items.length]?.focus();
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    items[0]?.focus();
+                  } else if (event.key === "End") {
+                    event.preventDefault();
+                    items[items.length - 1]?.focus();
+                  } else if (event.key === "Tab") {
+                    setQuickAddOpen(false);
+                  }
+                }}
               >
                 {quickAddGroups.map((group) => (
                   <div className="quick-add-group" key={group.heading}>
@@ -475,6 +528,7 @@ export function Topbar({
             setNotificationsOpen((value) => !value);
             setMobileSearchOpen(false);
             setProfileOpen(false);
+            setQuickAddOpen(false);
             setSearch("");
           }}
         >
@@ -503,6 +557,7 @@ export function Topbar({
             setProfileOpen((value) => !value);
             setMobileSearchOpen(false);
             setNotificationsOpen(false);
+            setQuickAddOpen(false);
             setSearch("");
           }}
         >

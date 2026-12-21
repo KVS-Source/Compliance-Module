@@ -13,6 +13,7 @@ import { Link, useParams } from "react-router-dom";
 import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { PageHeader } from "../../components/feedback/PageHeader";
+import { ConnectedRecordsTree } from "../../components/traceability/ConnectedRecordsTree";
 import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
@@ -433,6 +434,15 @@ export function ControlDetailPage() {
           active={checkpointActive}
           inactive={checkpointInactive}
           archived={checkpointArchived}
+        />
+
+        <ConnectedRecordsTree
+          entityType="CONTROL"
+          entityId={control.id}
+          refreshKey={traceVersion}
+          title="Connected Records"
+          description="Frameworks, rules, policy versions, checkpoints, reviews, evidence, KPI actuals, gaps, and CAPAs linked to this control."
+          quietOnError
         />
 
         <ControlTraceabilityPanel

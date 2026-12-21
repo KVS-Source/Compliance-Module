@@ -1,3 +1,8 @@
+import {
+  companyAdoptsFramework,
+  companyScopeStatus,
+  loadCompanyFrameworkScopes,
+} from "../frameworks/company-scope.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { isFrameworkActiveInScope } from "./framework-scope.js";
 
@@ -107,13 +112,21 @@ export class DashboardRepository {
     return { departments, locations, organisationUnits };
   }
 
-  async frameworks() {
-    const frameworks = await this.db.framework.findMany({
-      select: { scopeStatus: true },
-    });
+  /** In-scope frameworks counted with this Company's own decisions (F02). */
+  async frameworks(tenantId: string) {
+    const [frameworks, scopes] = await Promise.all([
+      this.db.framework.findMany({
+        select: { id: true, scopeStatus: true },
+      }),
+      loadCompanyFrameworkScopes(this.db, tenantId),
+    ]);
     return {
-      activeFrameworks: frameworks.filter(({ scopeStatus }) =>
-        isFrameworkActiveInScope(scopeStatus),
+      activeFrameworks: frameworks.filter(
+        (framework) =>
+          companyAdoptsFramework(scopes, framework.id) &&
+          isFrameworkActiveInScope(
+            companyScopeStatus(scopes, framework.id, framework.scopeStatus),
+          ),
       ).length,
     };
   }

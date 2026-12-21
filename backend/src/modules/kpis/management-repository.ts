@@ -569,6 +569,7 @@ export class KpiManagementRepository {
           submittedAt: now,
           approvedById: null,
           approvedAt: finalStatus === "APPROVED" ? now : null,
+          approvalBasis: finalStatus === "APPROVED" ? "AUTOMATIC" : null,
           rejectionReason: null,
           updatedById: actorUserId,
         },
@@ -631,11 +632,31 @@ export class KpiManagementRepository {
           approvalStatus: decision,
           approvedById: decision === "APPROVED" ? actorUserId : null,
           approvedAt: decision === "APPROVED" ? new Date() : null,
+          approvalBasis: decision === "APPROVED" ? "REVIEWER" : null,
           rejectionReason: decision === "REJECTED" ? rejectionReason : null,
           updatedById: actorUserId,
         },
         include: kpiTargetInclude,
       });
+      // A workbook re-import stages a changed target as a new pending version
+      // and leaves the approved one in force (review finding F04). Approval
+      // is the moment the new version takes over, so the older approved
+      // version for the same period is retired here.
+      const retired =
+        decision === "APPROVED"
+          ? await transaction.kpiTarget.updateMany({
+              where: {
+                tenantId,
+                kpiConfigurationId: target.kpiConfigurationId,
+                period: target.period,
+                approvalStatus: "APPROVED",
+                supersededById: null,
+                deletedAt: null,
+                version: { lt: target.version },
+              },
+              data: { supersededById: target.id, updatedById: actorUserId },
+            })
+          : { count: 0 };
       await audit(transaction, {
         tenantId,
         actorUserId,
@@ -649,6 +670,7 @@ export class KpiManagementRepository {
           code: target.code,
           version: target.version,
           approvalStatus: target.approvalStatus,
+          ...(retired.count > 0 ? { supersededVersions: retired.count } : {}),
           ...(rejectionReason ? { rejectionReason } : {}),
         },
         context,

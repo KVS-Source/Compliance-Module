@@ -69,7 +69,13 @@ export class CapaRepository {
         ? { code: { contains: query.code, mode: "insensitive" } }
         : {}),
       ...(query.priority ? { priority: query.priority } : {}),
-      ...(query.status ? { status: query.status } : {}),
+      ...(query.status
+        ? { status: query.status }
+        : query.lifecycle === "open"
+          ? { status: { notIn: ["CLOSED", "CANCELLED"] as CapaStatus[] } }
+          : query.lifecycle === "closed"
+            ? { status: { in: ["CLOSED", "CANCELLED"] as CapaStatus[] } }
+            : {}),
       ...(query.gapId ? { gapId: query.gapId } : {}),
       ...(query.ownerId ? { ownerId: query.ownerId } : {}),
       ...(query.departmentId ? { departmentId: query.departmentId } : {}),
@@ -80,6 +86,7 @@ export class CapaRepository {
       ...(query.overdue
         ? { dueDate: { lt: now }, status: { notIn: ["CLOSED", "CANCELLED"] } }
         : {}),
+      ...(query.noDueDate ? { dueDate: null } : {}),
       ...(query.dueFrom || query.dueTo
         ? {
             dueDate: {

@@ -7,7 +7,6 @@ import type {
   Department,
   Location,
   OrganisationUnit,
-  UserStatus,
 } from "../../types/api";
 import {
   duplicateCodeFieldError,
@@ -17,8 +16,9 @@ import {
 
 export type OrganisationKind = "departments" | "locations" | "units";
 export type OrganisationRow = Department | Location | OrganisationUnit;
+type OrganisationStatus = "ACTIVE" | "DISABLED";
 
-const statuses: UserStatus[] = ["ACTIVE", "DISABLED", "INVITED", "LOCKED"];
+const statuses: OrganisationStatus[] = ["ACTIVE", "DISABLED"];
 
 interface OrganisationFormModalProps {
   kind: OrganisationKind;
@@ -29,8 +29,10 @@ interface OrganisationFormModalProps {
   onSaved: (row: OrganisationRow) => void;
 }
 
-const asStatus = (value: string): UserStatus =>
-  statuses.includes(value as UserStatus) ? (value as UserStatus) : "ACTIVE";
+const asStatus = (value: string): OrganisationStatus =>
+  statuses.includes(value as OrganisationStatus)
+    ? (value as OrganisationStatus)
+    : "ACTIVE";
 
 export function OrganisationFormModal({
   kind,

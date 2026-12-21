@@ -134,10 +134,38 @@ export function PolicyFormModal({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      loadMaster(() => masterDataApi.listUsers()),
-      loadMaster(() => masterDataApi.listDepartments()),
+      loadMaster(() =>
+        masterDataApi
+          .listUsers()
+          .then((items) =>
+            items.filter(
+              (item) =>
+                item.status === "ACTIVE" || item.id === policy?.owner?.id,
+            ),
+          ),
+      ),
+      loadMaster(() =>
+        masterDataApi
+          .listDepartments()
+          .then((items) =>
+            items.filter(
+              (item) =>
+                item.status === "ACTIVE" || item.id === policy?.department?.id,
+            ),
+          ),
+      ),
       mode === "create"
-        ? loadMaster(() => frameworkApi.list())
+        ? loadMaster(() =>
+            frameworkApi
+              .list()
+              .then((items) =>
+                items.filter(
+                  (item) =>
+                    item.status === "ACTIVE" &&
+                    item.adoption?.isActive !== false,
+                ),
+              ),
+          )
         : Promise.resolve({ status: "ready" as const, items: [] as Framework[] }),
     ]).then(([userState, departmentState, frameworkState]) => {
       if (!active) return;
@@ -148,7 +176,7 @@ export function PolicyFormModal({
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [mode, policy?.department?.id, policy?.owner?.id]);
 
   const dirty = useMemo(
     () => JSON.stringify(values) !== initial,

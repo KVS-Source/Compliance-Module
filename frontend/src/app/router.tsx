@@ -54,6 +54,7 @@ import { RoleAccessPage } from "../features/access/RoleAccessPage";
 import { FrequencyMasterPage } from "../features/kpis/FrequencyMasterPage";
 import { KpiAnalyticsPage } from "../features/kpis/KpiAnalyticsPage";
 import { KpiCataloguePage, KpiMasterPage } from "../features/kpis/KpiCataloguePage";
+import { KpiDetailPage } from "../features/kpis/KpiDetailPage";
 import { KpiTraceabilityPage } from "../features/kpis/KpiTraceabilityPage";
 import { ReportHubPage } from "../features/reports/ReportHubPage";
 import { ReportViewPage } from "../features/reports/ReportViewPage";
@@ -260,6 +261,14 @@ const migratedRoutes: RouteObject[] = [
     element: (
       <PermissionBoundary permission="kpis:read">
         <KpiCataloguePage />
+      </PermissionBoundary>
+    ),
+  },
+  {
+    path: "kpi/definitions/:definitionId",
+    element: (
+      <PermissionBoundary permission="kpis:read">
+        <KpiDetailPage />
       </PermissionBoundary>
     ),
   },

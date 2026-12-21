@@ -23,6 +23,10 @@ import {
   frameworksRoutes,
   FrameworksRepository,
 } from "../modules/frameworks/routes.js";
+import {
+  FrameworkAdoptionRepository,
+  FrameworkAdoptionService,
+} from "../modules/frameworks/adoption.js";
 import { kpiDefinitionRoutes, kpiGoalRoutes } from "../modules/kpis/routes.js";
 import { KpiManagementRepository } from "../modules/kpis/management-repository.js";
 import { KpiManagementService } from "../modules/kpis/management-service.js";
@@ -32,7 +36,11 @@ import {
 } from "../modules/kpis/management-routes.js";
 import { KpiActualRepository } from "../modules/kpis/actual-repository.js";
 import { KpiActualService } from "../modules/kpis/actual-service.js";
-import { kpiActualRoutes } from "../modules/kpis/actual-routes.js";
+import {
+  kpiActualRevisionRoutes,
+  kpiActualRoutes,
+} from "../modules/kpis/actual-routes.js";
+import { KpiActualRevisionService } from "../modules/kpis/actual-revision-service.js";
 import { KpiPerformanceService } from "../modules/kpis/performance-service.js";
 import { RiskRepository } from "../modules/risks/repository.js";
 import { RiskService } from "../modules/risks/service.js";
@@ -53,7 +61,10 @@ import { RegisterService } from "../modules/registers/service.js";
 import { registerRoutes } from "../modules/registers/routes.js";
 import { WorkbookImportService } from "../modules/imports/service.js";
 import { importRoutes } from "../modules/imports/routes.js";
-import { AccessProfileService, accessRoutes } from "../modules/access/routes.js";
+import {
+  AccessProfileService,
+  accessRoutes,
+} from "../modules/access/routes.js";
 import { KpiCatalogueService } from "../modules/kpis/catalogue-service.js";
 import { kpiCatalogueRoutes } from "../modules/kpis/catalogue-routes.js";
 import { DelegationService } from "../modules/delegation/service.js";
@@ -81,6 +92,8 @@ import { checkpointRoutes } from "../modules/checkpoints/routes.js";
 import { EvidenceRepository } from "../modules/evidence/repository.js";
 import { EvidenceService } from "../modules/evidence/service.js";
 import { evidenceRoutes } from "../modules/evidence/routes.js";
+import { ConnectedRecordsService } from "../modules/connected-records/service.js";
+import { connectedRecordsRoutes } from "../modules/connected-records/routes.js";
 import {
   authenticate,
   authorizeTenantContext,
@@ -103,6 +116,10 @@ export const apiRoutes = (
     new KpiManagementRepository(db),
   );
   const risks = new RiskService(new RiskRepository(db));
+  const frameworkAdoption = new FrameworkAdoptionService(
+    db,
+    new FrameworkAdoptionRepository(db),
+  );
   const dashboard = new DashboardSummaryService(
     new DashboardSummaryRepository(db),
     new DashboardRepository(db),
@@ -130,6 +147,7 @@ export const apiRoutes = (
     evidenceGate,
   );
   const evidence = new EvidenceService(new EvidenceRepository(db), fileStorage);
+  const connectedRecords = new ConnectedRecordsService(db);
   const savedViews = new SavedViewService(db);
   const notifications = new NotificationService(db);
   const tasks = new TaskService(db);
@@ -137,6 +155,11 @@ export const apiRoutes = (
     new KpiActualRepository(db),
     new KpiPerformanceService(),
     risks,
+    evidenceGate,
+    delegations,
+  );
+  const kpiActualRevisions = new KpiActualRevisionService(
+    db,
     evidenceGate,
     delegations,
   );
@@ -195,7 +218,7 @@ export const apiRoutes = (
   );
   router.use(
     "/frameworks",
-    frameworksRoutes(provider, new FrameworksRepository(db)),
+    frameworksRoutes(provider, new FrameworksRepository(db), frameworkAdoption),
   );
   router.use("/access", accessRoutes(accessProfiles));
   router.use("/delegations", delegationRoutes(delegations));
@@ -205,7 +228,14 @@ export const apiRoutes = (
   router.use("/kpi-goals", kpiGoalRoutes(provider));
   router.use("/kpi-configurations", kpiConfigurationRoutes(kpiManagement));
   router.use("/kpi-targets", kpiTargetRoutes(kpiManagement));
-  router.use("/kpi-actuals", kpiActualRoutes(kpiActuals, evidence));
+  router.use(
+    "/kpi-actuals",
+    kpiActualRoutes(kpiActuals, evidence, kpiActualRevisions),
+  );
+  router.use(
+    "/kpi-actual-revisions",
+    kpiActualRevisionRoutes(kpiActualRevisions),
+  );
   router.use("/risks", riskRoutes(risks));
   router.use("/policies", policyRoutes(policies));
   router.use("/policy-versions", policyVersionRoutes(policies));
@@ -225,5 +255,6 @@ export const apiRoutes = (
   router.use("/saved-views", savedViewRoutes(savedViews));
   router.use("/notifications", notificationRoutes(notifications));
   router.use("/tasks", taskRoutes(tasks));
+  router.use("/connected-records", connectedRecordsRoutes(connectedRecords));
   return router;
 };

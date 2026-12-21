@@ -7,12 +7,14 @@ import { FrameworkResolver } from "./framework-resolver.js";
 import {
   IMPORT_ORDER,
   SHEET_PLANS,
+  keyHeaderFor,
   planForKey,
   planForSheet,
   type SheetPlan,
 } from "./sheet-plan.js";
 import { SheetTable } from "./sheet-table.js";
 import {
+  rowError,
   type CommitResult,
   type ImportContext,
   type SheetImporter,
@@ -82,8 +84,18 @@ export interface SheetSummary {
   readonly validRows: number;
   readonly errorRows: number;
   readonly flaggedRows: number;
+  /** Populated rows deliberately not read as records; see `ignoredRows`. */
+  readonly ignoredRows: number;
   readonly missingHeaders: readonly string[];
   readonly reason?: string;
+  /** Set for an importable sheet that is present but holds no data rows. */
+  readonly notice?: string;
+}
+
+export interface IgnoredRowReport {
+  readonly sheet: string;
+  readonly rowNumber: number;
+  readonly reason: string;
 }
 
 export interface RowIssue {
@@ -105,6 +117,8 @@ export interface PreviewReport {
   /** Sheets present in the file that the mapping does not recognise. */
   readonly unmappedSheets: readonly string[];
   readonly issues: readonly RowIssue[];
+  /** Every populated row that was not imported as a record, with why. */
+  readonly ignoredRows: readonly IgnoredRowReport[];
   readonly totals: {
     readonly totalRows: number;
     readonly validRows: number;
@@ -122,6 +136,8 @@ export interface CommitReport extends PreviewReport {
     readonly updated: number;
     readonly unchanged: number;
     readonly skipped: number;
+    /** Changes to approved records recorded for review, not applied (F04). */
+    readonly staged: number;
     readonly errors: number;
   };
   readonly perSheetOutcomes: readonly {
@@ -130,11 +146,79 @@ export interface CommitReport extends PreviewReport {
     readonly updated: number;
     readonly unchanged: number;
     readonly skipped: number;
+    readonly staged: number;
   }[];
 }
 
 export const workbookChecksum = (buffer: Buffer) =>
   createHash("sha256").update(buffer).digest("hex");
+
+/**
+ * Makes sure every populated row ends up either as a validated row or with a
+ * stated reason for being left out (review finding F06).
+ *
+ * Importers skip a row that has no record key. A populated row the importer
+ * did not return is therefore keyless: if any required column carries a
+ * value it is a record missing its identifier and becomes a FAILED row;
+ * otherwise it holds only formula or summary cells and is listed as ignored.
+ * A record read from below a blank row is imported but flagged for review.
+ */
+const accountForEveryRow = (
+  table: SheetTable,
+  plan: SheetPlan,
+  keyHeader: string,
+  validated: readonly ValidatedRow[],
+) => {
+  const returned = new Set(validated.map((row) => row.rowNumber));
+  const afterGap = new Set(
+    table
+      .dataRows()
+      .filter((row) => row.afterGap)
+      .map((row) => row.rowNumber),
+  );
+  const keyLabel = keyHeader ? table.labelFor(keyHeader) : "record key";
+  const requiredOthers = plan.requiredHeaders.filter(
+    (header) => header !== "" && header !== keyHeader,
+  );
+  const rows: ValidatedRow[] = validated.map((row) =>
+    afterGap.has(row.rowNumber) && row.reviewReason === undefined
+      ? {
+          ...row,
+          reviewReason:
+            "Imported from below a blank row inside the table; confirm it belongs to this register.",
+        }
+      : row,
+  );
+  const ignoredRows = [...table.ignoredRows];
+  for (const row of table.dataRows()) {
+    if (returned.has(row.rowNumber)) continue;
+    const carriesRecordData = requiredOthers.some(
+      (header) =>
+        row.cell(header) !== null && String(row.cell(header)).trim() !== "",
+    );
+    if (carriesRecordData) {
+      rows.push({
+        rowNumber: row.rowNumber,
+        businessKey: null,
+        payload: {},
+        errors: [
+          rowError(
+            keyLabel,
+            `${keyLabel} is empty, so this row cannot be identified or imported`,
+          ),
+        ],
+      });
+    } else {
+      ignoredRows.push({
+        rowNumber: row.rowNumber,
+        reason: `No ${keyLabel} and no required values; read as a formula or summary row and not imported.`,
+      });
+    }
+  }
+  rows.sort((left, right) => left.rowNumber - right.rowNumber);
+  ignoredRows.sort((left, right) => left.rowNumber - right.rowNumber);
+  return { rows, ignoredRows };
+};
 
 /**
  * Runs the mapping over a parsed workbook without touching the database.
@@ -159,6 +243,7 @@ const validateWorkbook = (workbook: ParsedWorkbook) => {
         rows: [],
         validCount: 0,
         errorCount: 0,
+        ignoredRows: [],
         ...(plan.derivedReason ? { derivedReason: plan.derivedReason } : {}),
       });
       continue;
@@ -174,30 +259,62 @@ const validateWorkbook = (workbook: ParsedWorkbook) => {
         rows: [],
         validCount: 0,
         errorCount: 0,
+        ignoredRows: [],
         ...(plan.derivedReason ? { derivedReason: plan.derivedReason } : {}),
       });
       continue;
     }
 
-    const table = SheetTable.from(sheet, plan.headerRow);
+    const keyHeader = keyHeaderFor(plan);
+    const table = SheetTable.from(sheet, plan.headerRow, { keyHeader });
     const missingHeaders = table.missingHeaders(plan.requiredHeaders);
     if (missingHeaders.length > 0) {
       // A sheet missing a required column is refused wholesale rather than
-      // imported with silently absent values.
+      // imported with silently absent values. The refusal is reported as a
+      // failed row for every populated row — or, for a sheet with none, for
+      // its header row — so the batch can never read as COMPLETED with zero
+      // rows (review finding F06).
+      const message =
+        `Sheet is missing required column(s): ${missingHeaders.join(", ")}. ` +
+        `Expected them on row ${plan.headerRow}; nothing on this sheet was imported.`;
+      const refused = table.dataRows().map((row): ValidatedRow => ({
+        rowNumber: row.rowNumber,
+        businessKey: null,
+        payload: {},
+        errors: [rowError("_sheet", message)],
+      }));
+      const rows =
+        refused.length > 0
+          ? refused
+          : [
+              {
+                rowNumber: plan.headerRow,
+                businessKey: null,
+                payload: {},
+                errors: [rowError("_sheet", message)],
+              },
+            ];
       validations.set(plan.key, {
         key: plan.key,
         sheetName: sheet.name,
         present: true,
         target: plan.target,
         missingHeaders,
-        rows: [],
+        rows,
         validCount: 0,
-        errorCount: 0,
+        errorCount: rows.length,
+        ignoredRows: table.ignoredRows,
       });
       continue;
     }
     const importer = importerFor(plan);
-    const rows = importer ? importer.validate(table, plan) : [];
+    const validated = importer ? importer.validate(table, plan) : [];
+    const { rows, ignoredRows } = accountForEveryRow(
+      table,
+      plan,
+      keyHeader,
+      validated,
+    );
     validations.set(plan.key, {
       key: plan.key,
       sheetName: sheet.name,
@@ -207,6 +324,7 @@ const validateWorkbook = (workbook: ParsedWorkbook) => {
       rows,
       validCount: rows.filter((row) => row.errors.length === 0).length,
       errorCount: rows.filter((row) => row.errors.length > 0).length,
+      ignoredRows,
     });
   }
 
@@ -225,6 +343,7 @@ const buildPreview = (
 ): PreviewReport => {
   const sheets: SheetSummary[] = [];
   const issues: RowIssue[] = [];
+  const ignoredRows: IgnoredRowReport[] = [];
   let totalRows = 0;
   let validRows = 0;
   let errorRows = 0;
@@ -245,9 +364,20 @@ const buildPreview = (
       validRows: validation.validCount,
       errorRows: validation.errorCount,
       flaggedRows: flagged,
+      ignoredRows: validation.ignoredRows.length,
       missingHeaders: validation.missingHeaders,
       ...(validation.derivedReason ? { reason: validation.derivedReason } : {}),
+      ...(validation.present &&
+      plan.target !== "derived" &&
+      validation.rows.length === 0
+        ? {
+            notice: `No data rows were found under the header on row ${plan.headerRow}.`,
+          }
+        : {}),
     });
+    for (const ignored of validation.ignoredRows) {
+      ignoredRows.push({ sheet: validation.sheetName, ...ignored });
+    }
     totalRows += validation.rows.length;
     validRows += validation.validCount;
     errorRows += validation.errorCount;
@@ -275,6 +405,7 @@ const buildPreview = (
     sheets,
     unmappedSheets,
     issues,
+    ignoredRows,
     totals: { totalRows, validRows, errorRows, flaggedRows },
   };
 };
@@ -334,6 +465,12 @@ export class WorkbookImportService {
     options: {
       readonly idempotencyKey?: string;
       readonly requestId?: string;
+      /**
+       * The actor may publish to the shared framework, rule and KPI catalogue
+       * (`catalogue:publish`). Without it a Company workbook only writes that
+       * Company's own records and decisions (review finding F02).
+       */
+      readonly mayPublishCatalogue?: boolean;
     } = {},
   ): Promise<CommitReport> {
     const workbook = readWorkbook(buffer);
@@ -376,6 +513,16 @@ export class WorkbookImportService {
       unmappedSheets,
     );
 
+    if (preview.totals.validRows === 0) {
+      throw new AppError(
+        400,
+        "IMPORT_NO_VALID_ROWS",
+        preview.totals.errorRows > 0
+          ? `Import cannot be committed because none of the ${preview.totals.totalRows} row${preview.totals.totalRows === 1 ? "" : "s"} are valid (${preview.totals.errorRows} invalid). Fix the reported errors and upload a corrected file.`
+          : "Import cannot be committed because there are no valid rows to import.",
+      );
+    }
+
     const batch = await this.db.importBatch.upsert({
       where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
       update: {
@@ -397,13 +544,20 @@ export class WorkbookImportService {
       select: { id: true },
     });
 
-    const counts = { created: 0, updated: 0, unchanged: 0, skipped: 0 };
+    const counts = {
+      created: 0,
+      updated: 0,
+      unchanged: 0,
+      skipped: 0,
+      staged: 0,
+    };
     const perSheetOutcomes: {
       sheet: string;
       created: number;
       updated: number;
       unchanged: number;
       skipped: number;
+      staged: number;
     }[] = [];
 
     try {
@@ -414,6 +568,7 @@ export class WorkbookImportService {
             tenantId,
             actorUserId,
             batchId: batch.id,
+            mayPublishCatalogue: options.mayPublishCatalogue === true,
             frameworks: new FrameworkResolver(),
             frameworkRules: new Map(),
             departments: new Map(),
@@ -452,6 +607,7 @@ export class WorkbookImportService {
               updated: 0,
               unchanged: 0,
               skipped: 0,
+              staged: 0,
             };
             for (const result of results) {
               switch (result.outcome) {
@@ -467,12 +623,16 @@ export class WorkbookImportService {
                 case "SKIPPED":
                   sheetCounts.skipped += 1;
                   break;
+                case "STAGED":
+                  sheetCounts.staged += 1;
+                  break;
               }
             }
             counts.created += sheetCounts.created;
             counts.updated += sheetCounts.updated;
             counts.unchanged += sheetCounts.unchanged;
             counts.skipped += sheetCounts.skipped;
+            counts.staged += sheetCounts.staged;
             perSheetOutcomes.push({
               sheet: validation.sheetName,
               ...sheetCounts,
@@ -501,10 +661,9 @@ export class WorkbookImportService {
                 created: counts.created,
                 updated: counts.updated,
                 skipped: counts.skipped,
+                staged: counts.staged,
                 errorRows: preview.totals.errorRows,
-                ...(options.requestId
-                  ? { requestId: options.requestId }
-                  : {}),
+                ...(options.requestId ? { requestId: options.requestId } : {}),
               },
             },
           });
@@ -695,12 +854,18 @@ export class WorkbookImportService {
         configuration.definition.code,
         configuration.id,
       );
+      // Only the approved version in force is a baseline. A pending or
+      // rejected version, or one already superseded, must never be what an
+      // imported actual is measured against (review finding F04).
       const targets = await context.tx.kpiTarget.findMany({
         where: {
           tenantId: context.tenantId,
           kpiConfigurationId: configuration.id,
           deletedAt: null,
+          approvalStatus: "APPROVED",
+          supersededById: null,
         },
+        orderBy: { version: "asc" },
         select: { id: true, period: true, targetValue: true },
       });
       for (const target of targets) {
@@ -802,6 +967,13 @@ export class WorkbookImportService {
             row.errors.length > 0 ? "FAILED" : (outcome?.outcome ?? "SKIPPED"),
           destinationTable: outcome?.destinationTable ?? null,
           destinationRecordId: outcome?.destinationRecordId ?? null,
+          outcomeNote:
+            row.errors.length > 0
+              ? null
+              : (outcome?.note ??
+                (outcome
+                  ? null
+                  : "The sheet's importer did not report an outcome for this row.")),
         };
       }),
     });
@@ -859,7 +1031,11 @@ export class WorkbookImportService {
     buffer: Buffer,
     channel: "BROWSER_XLSX" | "BROWSER_CSV" = "BROWSER_XLSX",
     extra: Record<string, unknown> = {},
-  ): Promise<{ importId: string; preview: PreviewReport; alreadyImported: boolean }> {
+  ): Promise<{
+    importId: string;
+    preview: PreviewReport;
+    alreadyImported: boolean;
+  }> {
     const preview = this.preview(filename, buffer);
     const checksum = preview.workbook.checksum;
     const previewExpiresAt = new Date(
@@ -867,13 +1043,12 @@ export class WorkbookImportService {
     ).toISOString();
 
     const prior = await this.db.importBatch.findUnique({
-      where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: checksum } },
+      where: {
+        tenantId_idempotencyKey: { tenantId, idempotencyKey: checksum },
+      },
       select: { id: true, status: true, report: true },
     });
-    if (
-      prior &&
-      (prior.status === "COMPLETED" || prior.status === "PARTIAL")
-    ) {
+    if (prior && (prior.status === "COMPLETED" || prior.status === "PARTIAL")) {
       await cleanupImportTemp(tempPath);
       return {
         importId: prior.id,
@@ -895,7 +1070,9 @@ export class WorkbookImportService {
     };
 
     const batch = await this.db.importBatch.upsert({
-      where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: checksum } },
+      where: {
+        tenantId_idempotencyKey: { tenantId, idempotencyKey: checksum },
+      },
       update: {
         status: "PREVIEWED",
         originalFilename: filename,
@@ -978,7 +1155,10 @@ export class WorkbookImportService {
     tenantId: string,
     actorUserId: string,
     importId: string,
-    options: { readonly requestId?: string } = {},
+    options: {
+      readonly requestId?: string;
+      readonly mayPublishCatalogue?: boolean;
+    } = {},
   ): Promise<CommitReport> {
     const batch = await this.db.importBatch.findFirst({
       where: { tenantId, id: importId },
@@ -1013,6 +1193,26 @@ export class WorkbookImportService {
         409,
         "IMPORT_NOT_COMMITTABLE",
         `Import batch status ${batch.status} cannot be committed`,
+      );
+    }
+
+    // Refuse to commit a preview that already validated with zero valid rows,
+    // preserving the preview batch and its row errors in history without writing
+    // destination records.
+    const storedTotals = (
+      batch.report as {
+        totals?: { validRows?: number; totalRows?: number; errorRows?: number };
+      } | null
+    )?.totals;
+    if (storedTotals && storedTotals.validRows === 0) {
+      const totalRows = storedTotals.totalRows ?? 0;
+      const errorRows = storedTotals.errorRows ?? 0;
+      throw new AppError(
+        400,
+        "IMPORT_NO_VALID_ROWS",
+        errorRows > 0
+          ? `Import cannot be committed because none of the ${totalRows} row${totalRows === 1 ? "" : "s"} are valid (${errorRows} invalid). Fix the reported errors and upload a corrected file.`
+          : "Import cannot be committed because there are no valid rows to import.",
       );
     }
 
@@ -1054,6 +1254,7 @@ export class WorkbookImportService {
         {
           idempotencyKey: batch.fileChecksum,
           ...(options.requestId ? { requestId: options.requestId } : {}),
+          mayPublishCatalogue: options.mayPublishCatalogue === true,
         },
       );
     } finally {

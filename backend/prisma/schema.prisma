@@ -187,6 +187,26 @@ enum ImportRowResult {
   UNCHANGED
   SKIPPED
   FAILED
+  /// The row proposed a change to an already-approved record. Nothing was
+  /// overwritten: the change waits as a revision for an independent reviewer.
+  STAGED
+}
+
+/// How an approval came about. A KPI result or target approved by a platform
+/// reviewer is different evidence from one the client attested in its own
+/// process before a workbook was exported, and the two must never be presented
+/// as the same thing (review finding F04).
+enum ApprovalBasis {
+  REVIEWER
+  AUTOMATIC
+  EXTERNAL_ATTESTATION
+}
+
+enum KpiActualRevisionStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  WITHDRAWN
 }
 
 /// Separates history replayed from a client workbook from events this system
@@ -229,6 +249,7 @@ model Tenant {
   kpiTargets               KpiTarget[]
   kpiActuals               KpiActual[]
   kpiApprovals             KpiApproval[]
+  kpiActualRevisions       KpiActualRevision[]
   risks                    Risk[]
   riskReviews              RiskReview[]
   riskTreatments           RiskTreatment[]
@@ -265,6 +286,7 @@ model Tenant {
   notifications            Notification[]
   tasks                    Task[]
   approverDelegations      ApproverDelegation[]
+  frameworkAdoptions       TenantFramework[]
 
   @@map("tenants")
 }
@@ -303,6 +325,8 @@ model User {
   createdKpiActuals         KpiActual[]            @relation("KpiActualCreatedBy")
   updatedKpiActuals         KpiActual[]            @relation("KpiActualUpdatedBy")
   reviewedKpiActuals        KpiApproval[]          @relation("KpiApprovalReviewer")
+  kpiActualRevisionsSubmitted    KpiActualRevision[]         @relation("KpiActualRevisionSubmittedBy")
+  kpiActualRevisionsDecided      KpiActualRevision[]         @relation("KpiActualRevisionDecidedBy")
   ownedRisks                Risk[]                 @relation("RiskOwner")
   createdRisks              Risk[]                 @relation("RiskCreatedBy")
   updatedRisks              Risk[]                 @relation("RiskUpdatedBy")
@@ -369,6 +393,7 @@ model User {
   delegationsAsDelegate     ApproverDelegation[]   @relation("DelegationDelegate")
   delegationsCreated        ApproverDelegation[]   @relation("DelegationCreatedBy")
   delegationsRevoked        ApproverDelegation[]   @relation("DelegationRevokedBy")
+  frameworkAdoptions             TenantFramework[]           @relation("TenantFrameworkUpdatedBy")
 
   @@index([status, createdAt])
   @@map("users")
@@ -551,10 +576,55 @@ model Framework {
   controlFrameworks ControlFramework[]
   gaps              Gap[]
   capas             Capa[]
+  tenantAdoptions   TenantFramework[]
 
   @@unique([code, version])
   @@index([status, name])
   @@map("frameworks")
+}
+
+/// A Company's adoption of a shared Framework.
+///
+/// `frameworks` is a global shared master with no `tenant_id`, so one Company
+/// switching a framework off must not mutate the shared row every other
+/// Company reads. Applicability is recorded here instead, one row per
+/// Company × Framework.
+///
+/// ABSENCE OF A ROW MEANS ADOPTED AND ACTIVE. Reads resolve a missing row to
+/// active, so introducing this table removed nothing from any Company that was
+/// already in scope; only an explicit row with `is_active = false` narrows a
+/// Company's scope. `20260823120000_tenant_framework_adoption` backfills an
+/// explicit active row per existing Company × in-scope Framework so the
+/// register shows real state rather than an inferred default.
+model TenantFramework {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  frameworkId    String    @map("framework_id") @db.Uuid
+  isActive       Boolean   @default(true) @map("is_active")
+  /// This Company's scope status for the framework, in the client's own
+  /// vocabulary (`Certified`, `Active – In Scope`, `Planning`, …). It belongs to
+  /// the Company, not to the shared catalogue: one Company's certificate must
+  /// never become another's (review finding F02).
+  scopeStatus    String?   @map("scope_status")
+  /// This Company's statement of what the framework covers for it.
+  scopeStatement String?   @map("scope_statement") @db.Text
+  /// Why this Company activated or deactivated the framework, as typed by the
+  /// administrator who made the change.
+  notes          String?   @db.Text
+  activatedAt    DateTime? @map("activated_at") @db.Timestamptz(6)
+  deactivatedAt  DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  updatedById    String    @map("updated_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  framework      Framework @relation(fields: [frameworkId], references: [id], onDelete: Restrict)
+  updatedBy      User      @relation("TenantFrameworkUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, frameworkId])
+  @@unique([tenantId, id])
+  @@index([tenantId, isActive])
+  @@index([frameworkId])
+  @@map("tenant_frameworks")
 }
 
 model FrameworkRule {
@@ -571,6 +641,9 @@ model FrameworkRule {
   theme        String?
   criticality  String?
   frequency    String?
+  /// Demonstration rule seeded outside any client workbook. Excluded from every
+  /// client-facing count so it cannot inflate coverage (review finding F12).
+  isSample     Boolean       @default(false) @map("is_sample")
   framework    Framework     @relation(fields: [frameworkId], references: [id], onDelete: Cascade)
   ruleControls RuleControl[]
   gaps         Gap[]
@@ -1165,6 +1238,7 @@ model KpiTarget {
   approvedById       String?          @map("approved_by_id") @db.Uuid
   approvedAt         DateTime?        @map("approved_at") @db.Timestamptz(6)
   rejectionReason    String?          @map("rejection_reason")
+  approvalBasis      ApprovalBasis?   @map("approval_basis")
   version            Int              @default(1)
   supersededById     String?          @map("superseded_by_id") @db.Uuid
   effectiveFrom      DateTime         @map("effective_from") @db.Date
@@ -1217,6 +1291,7 @@ model KpiActual {
   approvedById        String?          @map("approved_by_id") @db.Uuid
   approvedAt          DateTime?        @map("approved_at") @db.Timestamptz(6)
   rejectionReason     String?          @map("rejection_reason")
+  approvalBasis       ApprovalBasis?          @map("approval_basis")
   evidenceStatus      String?          @map("evidence_status")
   comments            String?
   createdById         String           @map("created_by_id") @db.Uuid
@@ -1234,6 +1309,7 @@ model KpiActual {
   approvals           KpiApproval[]
   risks               Risk[]
   evidenceLinks       EvidenceKpiActualLink[]
+  revisions           KpiActualRevision[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, id, kpiConfigurationId, kpiTargetId])
@@ -1259,6 +1335,59 @@ model KpiApproval {
   @@index([tenantId, kpiActualId, decidedAt])
   @@index([tenantId, reviewerId, decidedAt])
   @@map("kpi_approvals")
+}
+
+/// A proposed correction to an already-approved KPI actual.
+///
+/// The approved actual is never overwritten by a workbook or a user edit. A
+/// different value is staged here with the full "before" snapshot, waits for a
+/// reviewer who is not its submitter, and only on approval is published to the
+/// actual. Decided rows are immutable (`kpi_actual_revisions_decided_immutable`)
+/// so the previous approved value stays reproducible (review findings F04, F23).
+model KpiActualRevision {
+  id                         String                  @id @default(uuid()) @db.Uuid
+  tenantId                   String                  @map("tenant_id") @db.Uuid
+  kpiActualId                String                  @map("kpi_actual_id") @db.Uuid
+  revisionNumber             Int                     @map("revision_number")
+  status                     KpiActualRevisionStatus @default(PENDING_APPROVAL)
+  /// IMPORT or MANUAL.
+  source                     String
+  importBatchId              String?                 @map("import_batch_id") @db.Uuid
+  reason                     String                  @db.Text
+  proposedActualValue        Decimal                 @map("proposed_actual_value") @db.Decimal(18, 4)
+  proposedComments           String?                 @map("proposed_comments") @db.Text
+  proposedTargetId           String                  @map("proposed_target_id") @db.Uuid
+  proposedTargetValue        Decimal                 @map("proposed_target_value") @db.Decimal(18, 4)
+  proposedVariance           Decimal                 @map("proposed_variance") @db.Decimal(18, 4)
+  proposedVariancePercentage Decimal?                @map("proposed_variance_percentage") @db.Decimal(18, 4)
+  proposedRagStatus          RagStatus?              @map("proposed_rag_status")
+  proposedTargetMet          Boolean                 @map("proposed_target_met")
+  previousActualValue        Decimal                 @map("previous_actual_value") @db.Decimal(18, 4)
+  previousTargetId           String                  @map("previous_target_id") @db.Uuid
+  previousTargetValue        Decimal                 @map("previous_target_value") @db.Decimal(18, 4)
+  previousVariance           Decimal                 @map("previous_variance") @db.Decimal(18, 4)
+  previousVariancePercentage Decimal?                @map("previous_variance_percentage") @db.Decimal(18, 4)
+  previousRagStatus          RagStatus?              @map("previous_rag_status")
+  previousTargetMet          Boolean                 @map("previous_target_met")
+  previousComments           String?                 @map("previous_comments") @db.Text
+  previousApprovedById       String?                 @map("previous_approved_by_id") @db.Uuid
+  previousApprovedAt         DateTime?               @map("previous_approved_at") @db.Timestamptz(6)
+  previousApprovalBasis      ApprovalBasis?          @map("previous_approval_basis")
+  submittedById              String                  @map("submitted_by_id") @db.Uuid
+  submittedAt                DateTime                @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  decidedById                String?                 @map("decided_by_id") @db.Uuid
+  decidedAt                  DateTime?               @map("decided_at") @db.Timestamptz(6)
+  decisionComments           String?                 @map("decision_comments") @db.Text
+  tenant                     Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  actual                     KpiActual               @relation(fields: [tenantId, kpiActualId], references: [tenantId, id], onDelete: Restrict)
+  submittedBy                User                    @relation("KpiActualRevisionSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  decidedBy                  User?                   @relation("KpiActualRevisionDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, kpiActualId, revisionNumber])
+  @@index([tenantId, status, submittedAt])
+  @@index([tenantId, kpiActualId])
+  @@map("kpi_actual_revisions")
 }
 
 model Risk {
@@ -1565,6 +1694,12 @@ model Gap {
   /// documented fallback was applied. Surfaced for human review.
   needsReview     Boolean           @default(false) @map("needs_review")
   reviewReason    String?           @map("review_reason")
+  /// Status as stated by the source workbook when it differs from what the
+  /// platform could verify, for example a closure claimed without proof.
+  sourceStatus      String?           @map("source_status")
+  /// The approved Evidence the closure gate accepted when this record was
+  /// closed: a durable record of the proof relied on (findings F05, F30).
+  closureEvidenceId String?           @map("closure_evidence_id") @db.Uuid
   importBatchId   String?           @map("import_batch_id") @db.Uuid
   sourceSheet     String?           @map("source_sheet")
   sourceRow       Int?              @map("source_row")
@@ -1650,6 +1785,8 @@ model Capa {
   closureNote          String?            @map("closure_note") @db.Text
   needsReview          Boolean            @default(false) @map("needs_review")
   reviewReason         String?            @map("review_reason")
+  sourceStatus         String?            @map("source_status")
+  closureEvidenceId    String?            @map("closure_evidence_id") @db.Uuid
   importBatchId        String?            @map("import_batch_id") @db.Uuid
   sourceSheet          String?            @map("source_sheet")
   sourceRow            Int?               @map("source_row")
@@ -1814,6 +1951,10 @@ model ImportBatchRow {
   normalizedPayload   Json            @default("{}") @map("normalized_payload")
   validationErrors    Json            @default("[]") @map("validation_errors")
   importResult        ImportRowResult @map("import_result")
+  /// Why the row ended as it did when the outcome alone does not say: a shared
+  /// catalogue conflict, a staged revision, a closure claim held for proof, or
+  /// an appendix row below the data table (findings F02, F04, F05, F06).
+  outcomeNote         String?         @map("outcome_note") @db.Text
   destinationTable    String?         @map("destination_table")
   destinationRecordId String?         @map("destination_record_id")
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)

@@ -19,6 +19,12 @@ const buildListQuery = (query: RiskListQuery) => {
   if (query.generalLevel) params.set("generalLevel", query.generalLevel);
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.ownerId) params.set("ownerId", query.ownerId);
+  if (query.inherentLikelihood !== undefined) {
+    params.set("inherentLikelihood", String(query.inherentLikelihood));
+  }
+  if (query.inherentImpact !== undefined) {
+    params.set("inherentImpact", String(query.inherentImpact));
+  }
   if (query.orderBy) params.set("orderBy", query.orderBy);
   if (query.order) params.set("order", query.order);
   return params.toString();

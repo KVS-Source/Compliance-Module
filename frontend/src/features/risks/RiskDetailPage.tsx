@@ -14,6 +14,7 @@ import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { Modal } from "../../components/feedback/Modal";
 import { PageHeader } from "../../components/feedback/PageHeader";
+import { ConnectedRecordsTree } from "../../components/traceability/ConnectedRecordsTree";
 import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
@@ -582,6 +583,15 @@ export function RiskDetailPage() {
           onComplete={(treatment) => openAction("complete", treatment)}
         />
       </div>
+
+      <ConnectedRecordsTree
+        entityType="RISK"
+        entityId={risk.id}
+        refreshKey={detailVersion}
+        title="Connected Records"
+        description="Originating KPI actual, risk reviews, treatment plans, and linked tasks."
+        quietOnError
+      />
 
       <RecordCommentsPanel entityType="RISK" entityId={risk.id} />
 

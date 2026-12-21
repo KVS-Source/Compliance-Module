@@ -18,7 +18,7 @@ import type { OrganisationRepository } from "./repository.js";
 type OrganisationKind = "departments" | "locations" | "units";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
-const statusSchema = z.enum(["ACTIVE", "DISABLED", "INVITED", "LOCKED"]);
+const statusSchema = z.enum(["ACTIVE", "DISABLED"]);
 const codeSchema = z
   .string()
   .trim()

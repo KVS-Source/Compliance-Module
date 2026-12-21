@@ -96,6 +96,15 @@ export function CheckpointRegisterPage() {
     companyId: activeCompanyId,
     contextVersion,
   };
+  // AppShell remounts the page when the Company changes, so this instance's
+  // guard stops updating; once it unmounts, any in-flight reply is stale.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [listVersion, setListVersion] = useState(0);
 
@@ -233,21 +242,19 @@ export function CheckpointRegisterPage() {
   const openEdit = async (checkpoint: Checkpoint) => {
     const requestCompanyId = tenantGuardRef.current.companyId;
     const requestContextVersion = tenantGuardRef.current.contextVersion;
+    const isStale = () =>
+      !mountedRef.current ||
+      tenantGuardRef.current.companyId !== requestCompanyId ||
+      tenantGuardRef.current.contextVersion !== requestContextVersion;
     try {
       const detail = await checkpointApi.getCheckpoint(checkpoint.id);
-      if (
-        tenantGuardRef.current.companyId !== requestCompanyId ||
-        tenantGuardRef.current.contextVersion !== requestContextVersion
-      ) {
+      if (isStale()) {
         // Company switched while detail was in flight — do not open/populate.
         return;
       }
       setEditing(detail);
     } catch (error) {
-      if (
-        tenantGuardRef.current.companyId !== requestCompanyId ||
-        tenantGuardRef.current.contextVersion !== requestContextVersion
-      ) {
+      if (isStale()) {
         // Stale failure after tenant switch must not toast for the new Company.
         return;
       }

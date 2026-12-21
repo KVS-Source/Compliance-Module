@@ -1,6 +1,11 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { AppError } from "../../common/errors/app-error.js";
 import { isFrameworkActiveInScope } from "../dashboard/framework-scope.js";
+import {
+  companyAdoptsFramework,
+  companyScopeStatus,
+  loadCompanyFrameworkScopes,
+} from "../frameworks/company-scope.js";
 import { toCsv, type CsvColumn } from "../exports/csv.js";
 
 /**
@@ -327,7 +332,9 @@ export class ReportService {
         approvalStatus: true,
         configuration: {
           select: {
-            definition: { select: { code: true, name: true, unit: true } },
+            definition: {
+              select: { id: true, code: true, name: true, unit: true },
+            },
             owner: { select: { fullName: true } },
             department: { select: { name: true } },
           },
@@ -358,6 +365,9 @@ export class ReportService {
         { key: "department", header: "Department" },
       ],
       rows: page.map((row) => ({
+        // For the KPI drill-through link only; not a report column, so it never
+        // reaches a CSV or PDF export.
+        kpiDefinitionId: row.configuration.definition.id,
         actualCode: row.code,
         kpiCode: row.configuration.definition.code,
         kpiName: row.configuration.definition.name,
@@ -485,28 +495,48 @@ export class ReportService {
     filters: ReportFilters,
     now: Date,
   ): Promise<ReportResult> {
-    const frameworks = await this.db.framework.findMany({
-      where: {
-        status: "ACTIVE",
-        ...(filters.frameworkId ? { id: filters.frameworkId } : {}),
-      },
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        version: true,
-        scopeStatus: true,
-        _count: { select: { rules: true } },
-      },
-      orderBy: [{ code: "asc" }, { version: "asc" }],
-    });
-    const inScopeFrameworks = frameworks.filter((framework) =>
-      isFrameworkActiveInScope(framework.scopeStatus),
-    );
+    const [frameworks, scopes] = await Promise.all([
+      this.db.framework.findMany({
+        where: {
+          status: "ACTIVE",
+          ...(filters.frameworkId ? { id: filters.frameworkId } : {}),
+        },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          version: true,
+          scopeStatus: true,
+          _count: { select: { rules: true } },
+        },
+        orderBy: [{ code: "asc" }, { version: "asc" }],
+      }),
+      // This Company's adoption and scope decisions, so the report matches
+      // the dashboard and never shows another Company's scope status (F02).
+      loadCompanyFrameworkScopes(this.db, tenantId),
+    ]);
+    const inScopeFrameworks = frameworks
+      .map((framework) => ({
+        ...framework,
+        scopeStatus: companyScopeStatus(
+          scopes,
+          framework.id,
+          framework.scopeStatus,
+        ),
+      }))
+      .filter(
+        (framework) =>
+          isFrameworkActiveInScope(framework.scopeStatus) &&
+          companyAdoptsFramework(scopes, framework.id),
+      );
     const ids = inScopeFrameworks.map((framework) => framework.id);
     const controlScope: Prisma.ControlFrameworkWhereInput = {
       tenantId,
       frameworkId: { in: ids },
+      // Only active mappings count: removing a framework from a Control
+      // soft-deactivates the mapping row rather than deleting it, and a retired
+      // mapping must not keep inflating coverage.
+      isActive: true,
       control: { archivedAt: null, lifecycleStatus: "ACTIVE" },
     };
     const [mapped, implemented, openGaps, policies] =
@@ -542,7 +572,7 @@ export class ReportService {
             }),
             this.db.policyFramework.groupBy({
               by: ["frameworkId"],
-              where: { tenantId, frameworkId: { in: ids } },
+              where: { tenantId, frameworkId: { in: ids }, isActive: true },
               _count: { _all: true },
             }),
           ]);
@@ -554,6 +584,9 @@ export class ReportService {
       const mappedControls = count(mapped, framework.id);
       const implementedControls = count(implemented, framework.id);
       return {
+        // `id` is for drill-through links only; it is not a report column, so it
+        // never reaches a CSV or PDF export.
+        id: framework.id,
         code: framework.code,
         name: framework.name,
         version: framework.version,
@@ -624,6 +657,7 @@ export class ReportService {
     const records = await this.db.evidence.findMany({
       where,
       select: {
+        id: true,
         code: true,
         title: true,
         lifecycleStatus: true,
@@ -643,6 +677,9 @@ export class ReportService {
     const rows = page.map((record) => {
       const ageDays = daysBetween(record.createdAt, now);
       return {
+        // `id` is for drill-through links only; it is not a report column, so it
+        // never reaches a CSV or PDF export.
+        id: record.id,
         code: record.code,
         title: record.title,
         lifecycleStatus: record.lifecycleStatus,
@@ -716,6 +753,7 @@ export class ReportService {
         ...(filters.status ? { status: filters.status as never } : {}),
       },
       select: {
+        id: true,
         code: true,
         title: true,
         category: true,
@@ -754,6 +792,9 @@ export class ReportService {
         { key: "reviewDate", header: "Review Date" },
       ],
       rows: page.map((risk) => ({
+        // `id` is for drill-through links only; it is not a report column, so it
+        // never reaches a CSV or PDF export.
+        id: risk.id,
         code: risk.code,
         title: risk.title,
         category: risk.category ?? "",
@@ -802,6 +843,7 @@ export class ReportService {
           : {}),
       },
       select: {
+        id: true,
         code: true,
         title: true,
         severity: true,
@@ -822,6 +864,9 @@ export class ReportService {
     const truncated = records.length > REPORT_ROW_LIMIT;
     const page = records.slice(0, REPORT_ROW_LIMIT);
     const rows = page.map((gap) => ({
+      // `id` is for drill-through links only; it is not a report column, so it
+      // never reaches a CSV or PDF export.
+      id: gap.id,
       code: gap.code,
       title: gap.title,
       severity: gap.severity,
@@ -898,6 +943,7 @@ export class ReportService {
           : {}),
       },
       select: {
+        id: true,
         code: true,
         title: true,
         priority: true,
@@ -921,6 +967,9 @@ export class ReportService {
       const daysOverdue =
         capa.dueDate === null ? null : daysBetween(capa.dueDate, now);
       return {
+        // `id` is for drill-through links only; it is not a report column, so it
+        // never reaches a CSV or PDF export.
+        id: capa.id,
         code: capa.code,
         title: capa.title,
         priority: capa.priority,
@@ -1014,6 +1063,7 @@ export class ReportService {
         approvedAt: true,
         policy: {
           select: {
+            id: true,
             code: true,
             title: true,
             lifecycleStatus: true,
@@ -1028,6 +1078,10 @@ export class ReportService {
     const truncated = versions.length > REPORT_ROW_LIMIT;
     const page = versions.slice(0, REPORT_ROW_LIMIT);
     const rows = page.map((version) => ({
+      // `id` is for drill-through links only; it is not a report column, so it
+      // never reaches a CSV or PDF export.
+      // The policy, not the version: the detail route is per policy.
+      id: version.policy.id,
       code: version.policy.code,
       title: version.policy.title,
       version: `${version.versionMajor}.${version.versionMinor}`,

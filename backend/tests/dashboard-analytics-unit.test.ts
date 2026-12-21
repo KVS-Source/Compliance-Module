@@ -3,6 +3,7 @@ import {
   CAPA_AGING_BUCKETS,
   achievementRate,
   capaAgingBucket,
+  capaAgingBucketFilter,
   frameworkCompliancePercentage,
 } from "../src/modules/dashboard/analytics-repository.js";
 import { buildActionQueue } from "../src/modules/dashboard/summary-service.js";
@@ -103,5 +104,56 @@ describe("derived action queue", () => {
       policiesOverdueForReview: null,
     });
     expect(queue).toEqual([]);
+  });
+});
+
+
+describe("CAPA aging drill-through windows", () => {
+  /**
+   * The CAPA register applies `dueFrom`/`dueTo` inclusively against a `date`
+   * column, i.e. midnight UTC — mirrored here so the test exercises the same
+   * comparison the database does.
+   */
+  const inWindow = (
+    due: Date,
+    window: { dueFrom?: string; dueTo?: string },
+  ) =>
+    (window.dueFrom === undefined ||
+      due.getTime() >= Date.parse(`${window.dueFrom}T00:00:00.000Z`)) &&
+    (window.dueTo === undefined ||
+      due.getTime() <= Date.parse(`${window.dueTo}T00:00:00.000Z`));
+
+  const dated = CAPA_AGING_BUCKETS.filter((bucket) => bucket.key !== "NO_DUE_DATE");
+
+  for (const clock of [
+    "2026-10-23T00:00:01.000Z",
+    "2026-10-23T15:30:00.000Z",
+    "2026-10-23T23:59:59.000Z",
+  ]) {
+    it(`opens exactly the CAPAs each band counted, at ${clock.slice(11, 19)}`, () => {
+      const at = new Date(clock);
+      const today = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate());
+      // From 100 days overdue to 60 days away: every boundary between bands
+      // (1, 31, 61, 90 overdue; today; 30 and 31 days out) is crossed.
+      for (let offset = -60; offset <= 100; offset += 1) {
+        const due = new Date(today - offset * DAY);
+        const counted = capaAgingBucket(due, at);
+        const opened = dated
+          .filter((bucket) => inWindow(due, capaAgingBucketFilter(bucket.key, at)))
+          .map((bucket) => bucket.key);
+        // One band, and it is the band the bar counted. Two would double-count
+        // a CAPA across drill-throughs; none would lose it.
+        expect(opened, `${offset} days overdue`).toEqual([counted]);
+      }
+    });
+  }
+
+  it("expresses a band with no due date as its own flag, never a date window", () => {
+    expect(capaAgingBucketFilter("NO_DUE_DATE", now)).toEqual({ noDueDate: true });
+  });
+
+  it("leaves the oldest band open-ended and the latest open-ended on the other side", () => {
+    expect(capaAgingBucketFilter("OVERDUE_90_PLUS", now)).toEqual({ dueTo: "2026-03-17" });
+    expect(capaAgingBucketFilter("SCHEDULED", now)).toEqual({ dueFrom: "2026-07-16" });
   });
 });

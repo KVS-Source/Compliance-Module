@@ -1,7 +1,7 @@
 import { FileSpreadsheet, Link2, RefreshCw, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
+import { LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { PageHeader } from "../../components/feedback/PageHeader";
 import { useAuth } from "../../context/AuthContext";
@@ -69,16 +69,24 @@ export function ImportCentrePage() {
   const [commit, setCommit] = useState<ImportCommitResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setMode("XLSX");
-    setCsvType("");
+  const resetSelection = useCallback(() => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
     setFile(null);
     setPhase("empty");
     setPreview(null);
     setCommit(null);
     setError(null);
-  }, [contextVersion, user?.activeCompany.id]);
+  }, []);
+
+  useEffect(() => {
+    setMode("XLSX");
+    setCsvType("");
+    resetSelection();
+  }, [contextVersion, user?.activeCompany.id, resetSelection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,11 +118,7 @@ export function ImportCentrePage() {
     if (busy) return;
     setMode(nextMode);
     setCsvType(nextCsvType);
-    setFile(null);
-    setPreview(null);
-    setCommit(null);
-    setError(null);
-    setPhase("empty");
+    resetSelection();
   };
 
   const runPreview = async () => {
@@ -123,8 +127,28 @@ export function ImportCentrePage() {
       setError("Choose an approved CSV import type before uploading.");
       return;
     }
+    const lowerName = file.name.toLowerCase();
+    if (mode === "XLSX" && !lowerName.endsWith(".xlsx")) {
+      setPreview(null);
+      setCommit(null);
+      setPhase("failed");
+      setError(
+        `Wrong file type ("${file.name}"). XLSX workbook mode only accepts .xlsx files; switch to CSV template to import a .csv file.`,
+      );
+      return;
+    }
+    if (mode === "CSV" && !lowerName.endsWith(".csv")) {
+      setPreview(null);
+      setCommit(null);
+      setPhase("failed");
+      setError(
+        `Wrong file type ("${file.name}"). CSV template mode only accepts .csv files; switch to XLSX workbook to import an .xlsx file.`,
+      );
+      return;
+    }
     setBusy(true);
     setError(null);
+    setPreview(null);
     setCommit(null);
     setPhase("uploading");
     try {
@@ -145,7 +169,16 @@ export function ImportCentrePage() {
   };
 
   const runCommit = async () => {
-    if (!preview || !canWrite || busy || phase === "duplicate") return;
+    if (
+      !preview ||
+      !canWrite ||
+      busy ||
+      phase === "duplicate" ||
+      preview.alreadyImported ||
+      (preview.preview.totals.validRows ?? 0) === 0
+    ) {
+      return;
+    }
     setBusy(true);
     setPhase("committing");
     setError(null);
@@ -281,10 +314,10 @@ export function ImportCentrePage() {
                   className="control"
                   value={mode}
                   onChange={(event) => {
-                    setMode(event.target.value as Mode);
-                    setPreview(null);
-                    setCommit(null);
-                    setPhase("empty");
+                    const nextMode = event.target.value as Mode;
+                    setMode(nextMode);
+                    if (nextMode === "XLSX") setCsvType("");
+                    resetSelection();
                   }}
                   disabled={busy}
                 >
@@ -299,7 +332,10 @@ export function ImportCentrePage() {
                     <select
                       className="control"
                       value={csvType}
-                      onChange={(event) => setCsvType(event.target.value)}
+                      onChange={(event) => {
+                        setCsvType(event.target.value);
+                        resetSelection();
+                      }}
                       disabled={busy}
                     >
                       <option value="">Select import type…</option>
@@ -323,6 +359,7 @@ export function ImportCentrePage() {
               <label className="filter-search">
                 <span className="sr-only">Choose file</span>
                 <input
+                  ref={fileInputRef}
                   className="control"
                   type="file"
                   accept={mode === "XLSX" ? ".xlsx" : ".csv,text/csv"}
@@ -331,7 +368,8 @@ export function ImportCentrePage() {
                     setFile(event.target.files?.[0] ?? null);
                     setPreview(null);
                     setCommit(null);
-                    setPhase(event.target.files?.[0] ? "empty" : "empty");
+                    setError(null);
+                    setPhase("empty");
                   }}
                 />
               </label>
@@ -344,8 +382,12 @@ export function ImportCentrePage() {
                 <Upload size={15} /> Upload for preview
               </button>
             </div>
-            {templatesError ? <p className="form-error">{templatesError}</p> : null}
-            {error ? <p className="form-error">{error}</p> : null}
+            {templatesError ? <p className="form-error" role="alert">{templatesError}</p> : null}
+            {error ? (
+              <div className="banner warning" role="alert" data-testid="import-error-alert">
+                {error}
+              </div>
+            ) : null}
             <p className="muted">
               Status: <Badge>{phase}</Badge>
               {file ? ` · ${file.name}` : ""}
@@ -419,6 +461,23 @@ export function ImportCentrePage() {
                 </div>
               ) : null}
               <div className="card-pad">
+                {(totals?.validRows ?? 0) === 0 &&
+                !preview.alreadyImported &&
+                phase !== "duplicate" ? (
+                  <div
+                    className="banner warning"
+                    role="alert"
+                    data-testid="import-commit-blocked"
+                    style={{ marginBottom: 12 }}
+                  >
+                    Commit is blocked because there are 0 valid rows to import
+                    {totals && totals.errorRows > 0
+                      ? ` (${totals.errorRows} invalid)`
+                      : ""}
+                    . Fix the reported validation errors and upload a corrected
+                    file.
+                  </div>
+                ) : null}
                 <button
                   className="btn btn-primary"
                   type="button"
@@ -426,7 +485,10 @@ export function ImportCentrePage() {
                     busy ||
                     phase === "committing" ||
                     phase === "complete" ||
-                    phase === "partial"
+                    phase === "partial" ||
+                    phase === "duplicate" ||
+                    preview.alreadyImported ||
+                    (totals?.validRows ?? 0) === 0
                   }
                   onClick={() => void runCommit()}
                 >
@@ -459,8 +521,6 @@ export function ImportCentrePage() {
                 </div>
               ) : null}
             </section>
-          ) : phase === "failed" && error ? (
-            <ErrorState error={{ message: error, status: 400, code: "IMPORT_FAILED", name: "ApiError" } as ApiError} />
           ) : null}
         </>
       )}

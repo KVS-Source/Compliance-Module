@@ -30,7 +30,7 @@ const childEnvironment = {
  * each file so every file starts from the same fixture. Cost is ~3–4s of
  * migrate+seed overhead per file; the alternative is order-dependent CI.
  */
-const INTEGRATION_FILES = [
+const ALL_INTEGRATION_FILES = [
   "tests/api.test.ts",
   "tests/access-role-assignment.test.ts",
   "tests/tenant-create.test.ts",
@@ -43,6 +43,7 @@ const INTEGRATION_FILES = [
   "tests/kpi-management.test.ts",
   "tests/kpi-actuals.test.ts",
   "tests/kpi-approval.test.ts",
+  "tests/kpi-actual-revision-api.test.ts",
   "tests/risk-workflow.test.ts",
   "tests/dashboard.test.ts",
   "tests/dashboard-analytics-api.test.ts",
@@ -74,8 +75,36 @@ const INTEGRATION_FILES = [
   "tests/notifications-api.test.ts",
   "tests/tasks-api.test.ts",
   "tests/delegation-api.test.ts",
+  "tests/framework-adoption-api.test.ts",
+  "tests/kpi-detail-api.test.ts",
+  "tests/framework-rule-coverage-api.test.ts",
+  "tests/drill-through-api.test.ts",
+  "tests/audit-schedule-api.test.ts",
+  "tests/connected-records-api.test.ts",
   "tests/rls-tenant-isolation.test.ts",
 ] as const;
+
+/**
+ * `npm run test:integration -- tests/foo-api.test.ts [tests/bar.test.ts …]`
+ * runs only the named files, each still on a fresh schema and seed. With no
+ * arguments the whole suite runs. A name that is not a registered file is an
+ * error rather than a silent no-op, so a typo cannot make a run look green.
+ */
+const requested = process.argv.slice(2).filter((entry) => entry.endsWith(".test.ts"));
+const unknown = requested.filter(
+  (entry) => !(ALL_INTEGRATION_FILES as readonly string[]).includes(entry),
+);
+if (unknown.length > 0) {
+  console.error(
+    `Not a registered integration file: ${unknown.join(", ")}. ` +
+      "Add it to ALL_INTEGRATION_FILES in scripts/run-integration-tests.ts.",
+  );
+  process.exit(1);
+}
+const INTEGRATION_FILES =
+  requested.length > 0
+    ? ALL_INTEGRATION_FILES.filter((file) => requested.includes(file))
+    : ALL_INTEGRATION_FILES;
 
 const redact = (value: string) =>
   value

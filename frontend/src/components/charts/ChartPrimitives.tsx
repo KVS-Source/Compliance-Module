@@ -125,7 +125,13 @@ export function GroupedBarChart({
   seriesLabels,
   testId,
 }: {
-  rows: Array<{ label: string; values: [number, number]; caption?: string }>;
+  rows: Array<{
+    label: string;
+    values: [number, number];
+    caption?: string;
+    /** Drill-through for the whole column; omitted, the column stays plain. */
+    to?: string;
+  }>;
   seriesLabels: [string, string];
   testId: string;
 }) {
@@ -144,8 +150,9 @@ export function GroupedBarChart({
         ))}
       </ul>
       <div className="grouped-bars" role="list">
-        {rows.map((row) => (
-          <div className="grouped-bar-column" role="listitem" key={row.label}>
+        {rows.map((row) => {
+          const column = (
+            <>
             <div className="grouped-bar-pair">
               {row.values.map((value, index) => (
                 <span
@@ -166,8 +173,28 @@ export function GroupedBarChart({
             {row.caption ? (
               <span className="grouped-bar-caption">{row.caption}</span>
             ) : null}
-          </div>
-        ))}
+            </>
+          );
+          return (
+            <div
+              className="grouped-bar-column"
+              role="listitem"
+              key={row.label}
+            >
+              {row.to ? (
+                <Link
+                  className="grouped-bar-link"
+                  to={row.to}
+                  aria-label={`Open KPI Analytics for ${row.label}`}
+                >
+                  {column}
+                </Link>
+              ) : (
+                column
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -180,7 +207,14 @@ export function StatusDonut({
   totalLabel,
   testId,
 }: {
-  slices: Array<{ key: string; label: string; count: number; colour: string }>;
+  slices: Array<{
+    key: string;
+    label: string;
+    count: number;
+    colour: string;
+    /** Drill-through for the legend entry; the arc itself stays decorative. */
+    to?: string;
+  }>;
   total: number;
   totalLabel: string;
   testId: string;
@@ -231,16 +265,33 @@ export function StatusDonut({
         </text>
       </svg>
       <ul className="chart-legend chart-legend-stacked">
-        {slices.map((slice) => (
-          <li key={slice.key}>
-            <span
-              className="legend-swatch"
-              style={{ background: slice.colour }}
-            />
-            <span className="legend-label">{slice.label}</span>
-            <strong>{formatNumber(slice.count)}</strong>
-          </li>
-        ))}
+        {slices.map((slice) => {
+          const body = (
+            <>
+              <span
+                className="legend-swatch"
+                style={{ background: slice.colour }}
+              />
+              <span className="legend-label">{slice.label}</span>
+              <strong>{formatNumber(slice.count)}</strong>
+            </>
+          );
+          return (
+            <li key={slice.key}>
+              {slice.to ? (
+                <Link
+                  className="legend-link"
+                  to={slice.to}
+                  aria-label={`${slice.label}: ${formatNumber(slice.count)}. Open the filtered register`}
+                >
+                  {body}
+                </Link>
+              ) : (
+                body
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -265,38 +316,59 @@ export function HorizontalBars({
     max: number;
     note?: string;
     colour?: string;
+    /** Drill-through target. A row without one stays plain, non-interactive. */
+    to?: string;
+    /** Describes the drill-through for assistive technology. */
+    linkLabel?: string;
   }>;
   suffix?: string;
   testId: string;
 }) {
   return (
     <ul className="chart-hbars" data-testid={testId}>
-      {rows.map((row) => (
-        <li key={row.key}>
-          <div className="hbar-head">
-            <span className="hbar-label">
-              {row.label}
-              {row.caption ? <em>{row.caption}</em> : null}
-            </span>
-            <strong className="hbar-value">
-              {row.value === null
-                ? (row.note ?? "Not available")
-                : `${formatNumber(row.value)}${suffix ?? ""}`}
-            </strong>
-          </div>
-          <div className="hbar-track">
-            {row.value === null ? null : (
-              <span
-                className="hbar-fill"
-                style={{
-                  width: `${row.max === 0 ? 0 : Math.max(1, (row.value / row.max) * 100)}%`,
-                  background: row.colour ?? "var(--accent)",
-                }}
-              />
+      {rows.map((row) => {
+        const body = (
+          <>
+            <div className="hbar-head">
+              <span className="hbar-label">
+                {row.label}
+                {row.caption ? <em>{row.caption}</em> : null}
+              </span>
+              <strong className="hbar-value">
+                {row.value === null
+                  ? (row.note ?? "Not available")
+                  : `${formatNumber(row.value)}${suffix ?? ""}`}
+              </strong>
+            </div>
+            <div className="hbar-track">
+              {row.value === null ? null : (
+                <span
+                  className="hbar-fill"
+                  style={{
+                    width: `${row.max === 0 ? 0 : Math.max(1, (row.value / row.max) * 100)}%`,
+                    background: row.colour ?? "var(--accent)",
+                  }}
+                />
+              )}
+            </div>
+          </>
+        );
+        return (
+          <li key={row.key}>
+            {row.to ? (
+              <Link
+                className="hbar-link"
+                to={row.to}
+                aria-label={row.linkLabel ?? `Open ${row.label}`}
+              >
+                {body}
+              </Link>
+            ) : (
+              body
             )}
-          </div>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -312,11 +384,18 @@ export function RiskHeatMap({
   maxLikelihood,
   maxImpact,
   testId,
+  cellTo,
 }: {
   cells: Array<{ likelihood: number; impact: number; count: number }>;
   maxLikelihood: number;
   maxImpact: number;
   testId: string;
+  /**
+   * Builds the drill-through target for one populated cell. Omitted, the grid
+   * stays a plain read-only display; empty cells are never linked because
+   * there is nothing on the other side to show.
+   */
+  cellTo?: (cell: { likelihood: number; impact: number }) => string;
 }) {
   const peak = Math.max(1, ...cells.map((cell) => cell.count));
   const lookup = new Map(
@@ -349,18 +428,36 @@ export function RiskHeatMap({
               const count = lookup.get(`${likelihood}:${impact}`) ?? 0;
               // One hue, light to dark: intensity is magnitude, not category.
               const intensity = count === 0 ? 0 : 0.16 + (count / peak) * 0.74;
+              const style = {
+                background:
+                  count === 0
+                    ? "var(--grey-100)"
+                    : `rgba(185, 28, 28, ${intensity})`,
+                color: intensity > 0.5 ? "#fff" : "var(--text-primary)",
+              };
+              const description = `Likelihood ${likelihood} × Impact ${impact}: ${formatNumber(count)} open risk(s)`;
+              // Only a populated cell links: an empty one would navigate to an
+              // empty register and look like a fault.
+              if (cellTo && count > 0) {
+                return (
+                  <Link
+                    className="heatmap-cell has-risks heatmap-cell-link"
+                    key={`${likelihood}:${impact}`}
+                    to={cellTo({ likelihood, impact })}
+                    style={style}
+                    title={description}
+                    aria-label={`${description}. Open the filtered Risk Register`}
+                  >
+                    {formatNumber(count)}
+                  </Link>
+                );
+              }
               return (
                 <span
                   className={`heatmap-cell ${count > 0 ? "has-risks" : ""}`}
                   key={`${likelihood}:${impact}`}
-                  style={{
-                    background:
-                      count === 0
-                        ? "var(--grey-100)"
-                        : `rgba(185, 28, 28, ${intensity})`,
-                    color: intensity > 0.5 ? "#fff" : "var(--text-primary)",
-                  }}
-                  title={`Likelihood ${likelihood} × Impact ${impact}: ${formatNumber(count)} open risk(s)`}
+                  style={style}
+                  title={description}
                 >
                   {count === 0 ? "" : formatNumber(count)}
                 </span>

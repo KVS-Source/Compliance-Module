@@ -74,6 +74,8 @@ export function FrequencyMasterPage() {
                     value: row.definitionCount,
                     max,
                     colour: "var(--accent)",
+                    to: `/kpi/catalogue?frequency=${encodeURIComponent(row.code)}`,
+                    linkLabel: `Open the ${row.definitionCount} KPI definition(s) with ${label(row.code)} frequency`,
                   }))}
                 />
               </section>
@@ -97,7 +99,15 @@ export function FrequencyMasterPage() {
                     <tbody data-testid="frequency-master-rows">
                       {rows.map((row) => (
                         <tr key={row.code}>
-                          <th scope="row">{label(row.code)}</th>
+                          <th scope="row">
+                            <Link
+                              className="link-text"
+                              to={`/kpi/catalogue?frequency=${encodeURIComponent(row.code)}`}
+                              aria-label={`Open ${label(row.code)} KPIs in the catalogue`}
+                            >
+                              {label(row.code)}
+                            </Link>
+                          </th>
                           <td>
                             <span className="mono">{row.code}</span>
                           </td>

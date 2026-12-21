@@ -17,6 +17,7 @@ import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { Modal } from "../../components/feedback/Modal";
 import { PageHeader } from "../../components/feedback/PageHeader";
+import { ConnectedRecordsTree } from "../../components/traceability/ConnectedRecordsTree";
 import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
@@ -1011,6 +1012,15 @@ export function EvidenceDetailPage() {
         <EvidenceLinkSections
           evidence={evidence}
           onLinksChanged={() => setDetailVersion((value) => value + 1)}
+        />
+
+        <ConnectedRecordsTree
+          entityType="EVIDENCE"
+          entityId={evidence.id}
+          refreshKey={detailVersion}
+          title="Connected Records"
+          description="Controls, frameworks, checkpoints, KPI actuals, gaps, CAPAs, and review decisions connected to this evidence."
+          quietOnError
         />
 
         <EvidenceReviewDecisionHistory

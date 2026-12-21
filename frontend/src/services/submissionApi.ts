@@ -3,6 +3,7 @@ import type {
   AccessProfileResponse,
   KpiAnalytics,
   KpiCatalogueEntry,
+  KpiDefinitionDetail,
   KpiFrequencyEntry,
   KpiTraceability,
   PrivilegeAccessReview,
@@ -39,6 +40,14 @@ export const accessApi = {
 export const kpiCatalogueApi = {
   async catalogue() {
     return (await apiRequest<KpiCatalogueEntry[]>("/kpis/catalogue")).data;
+  },
+  /** One KPI definition with this Company's measured performance for it. */
+  async definition(definitionId: string) {
+    return (
+      await apiRequest<KpiDefinitionDetail>(
+        `/kpis/catalogue/${encodeURIComponent(definitionId)}`,
+      )
+    ).data;
   },
   async frequencies() {
     return (await apiRequest<KpiFrequencyEntry[]>("/kpis/frequencies")).data;

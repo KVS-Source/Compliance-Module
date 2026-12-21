@@ -37,6 +37,7 @@ import type {
   PolicyLifecycleStatus,
   PolicyVersionStatus,
 } from "../../types/api";
+import { FrameworkMappingChips } from "../kpis/FrameworkMappingChips";
 import { PolicyDecisionModal } from "./PolicyDecisionModal";
 import { PolicyFormModal } from "./PolicyFormModal";
 import { PolicyVersionFormModal } from "./PolicyVersionFormModal";
@@ -720,8 +721,24 @@ function PolicyRow({
   const approved = policy.currentApprovedVersion;
   const reviewDate =
     approved?.reviewDate ?? latest?.reviewDate ?? null;
-  const frameworkCount =
-    latest?.frameworks.filter((mapping) => mapping.isActive).length ?? 0;
+  const activeMappings =
+    latest?.frameworks.filter((mapping) => mapping.isActive) ?? [];
+  const frameworkCount = activeMappings.length;
+  // The frameworks themselves, so the register says what a policy is mapped to
+  // rather than only how many. Each links to that framework's rules.
+  const frameworkLinks = activeMappings.flatMap((mapping) =>
+    mapping.framework
+      ? [
+          {
+            text: `${mapping.framework.code} ${mapping.framework.version}`,
+            label: mapping.framework.code,
+            clauses: null,
+            scope: "framework" as const,
+            frameworkId: mapping.frameworkId,
+          },
+        ]
+      : [],
+  );
 
   return (
     <tr>
@@ -758,7 +775,13 @@ function PolicyRow({
         )}
       </td>
       <td>{formatPolicyDate(reviewDate)}</td>
-      <td>{frameworkCount}</td>
+      <td>
+        {frameworkLinks.length > 0 ? (
+          <FrameworkMappingChips links={frameworkLinks} />
+        ) : (
+          frameworkCount
+        )}
+      </td>
       <td>
         <div className="stack" style={{ gap: 4 }}>
           <button

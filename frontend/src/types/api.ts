@@ -169,7 +169,16 @@ export interface DashboardAnalytics {
     maxImpact: number;
     total: number;
   } | null;
-  capaAging: Array<{ key: string; label: string; count: number }> | null;
+  capaAging: Array<{
+    key: string;
+    label: string;
+    count: number;
+    /**
+     * The due-date window this band counted, supplied by the API so the
+     * drill-through opens the same rows the bar measured.
+     */
+    filter?: { dueFrom?: string; dueTo?: string; noDueDate?: true };
+  }> | null;
   recentKpiRisks: Array<{
     id: string;
     code: string;
@@ -210,6 +219,11 @@ export interface DashboardAnalytics {
       ownerName: string | null;
     }>;
   } | null;
+  /**
+   * The Company's audit calendar from its `AUDIT_SCHEDULE` register. Absent on
+   * an API build that predates it, null when the viewer may not read registers.
+   */
+  auditSchedule?: AuditSchedule | null;
   actionQueue: Array<{
     key: string;
     label: string;
@@ -473,6 +487,23 @@ export interface UpdateOrganisationUnitInput {
   status?: UserStatus;
 }
 
+/**
+ * This Company's adoption decision for a shared framework.
+ *
+ * `isRecorded` is false when the Company has never decided and the backend
+ * applied its active default, so the register can distinguish "activated by
+ * someone" from "in scope because nobody has excluded it".
+ */
+export interface FrameworkAdoption {
+  isActive: boolean;
+  isRecorded: boolean;
+  notes: string | null;
+  activatedAt: string | null;
+  deactivatedAt: string | null;
+  decidedAt: string | null;
+  decidedByName: string | null;
+}
+
 export interface Framework {
   id: string;
   code: string;
@@ -481,6 +512,8 @@ export interface Framework {
   description: string | null;
   scopeStatus: string | null;
   status: string;
+  /** Absent on responses from an API build without framework adoption. */
+  adoption?: FrameworkAdoption;
 }
 
 export interface FrameworkRule {
@@ -490,6 +523,17 @@ export interface FrameworkRule {
   title: string;
   description: string | null;
   status: string;
+  /** Clause or control reference as written by the framework body, e.g. `A.5.15`. */
+  clauseRef?: string | null;
+  theme?: string | null;
+  /** The workbook's vocabulary, e.g. `Mandatory`. */
+  criticality?: string | null;
+  frequency?: string | null;
+  /**
+   * How far this Company's Controls cover the rule. Absent when the API
+   * predates rule coverage or the viewer may not read Controls — never zero.
+   */
+  coverage?: { mappedControls: number; implementedControls: number };
 }
 
 export interface KpiDefinition {
@@ -905,6 +949,9 @@ export interface RiskListQuery {
   kpiRiskClass?: KpiRiskClass | "";
   generalLevel?: GeneralRiskLevel | "";
   ownerId?: string;
+  /** Inherent assessment coordinates, used by the heat-map drill-through. */
+  inherentLikelihood?: number;
+  inherentImpact?: number;
   orderBy?: string;
   order?: "asc" | "desc";
 }
@@ -1979,6 +2026,13 @@ export interface CapaListQuery {
   gapId?: string;
   overdue?: boolean;
   ownerId?: string;
+  /** Coarse lifecycle; a specific `status` takes precedence over it. */
+  lifecycle?: "open" | "closed" | "all";
+  /** ISO dates (`YYYY-MM-DD`) bounding the due date, inclusive. */
+  dueFrom?: string;
+  dueTo?: string;
+  /** Only CAPAs with no recorded due date. */
+  noDueDate?: boolean;
   orderBy?: string;
   order?: "asc" | "desc";
 }
@@ -2088,6 +2142,57 @@ export interface AccessProfileResponse {
   mutable: boolean;
 }
 
+/** Where an audit stands today, derived from its dates rather than its status. */
+export type AuditState = "OVERDUE" | "IN_PROGRESS" | "UPCOMING" | "CLOSED";
+
+export interface AuditScheduleItem {
+  id: string;
+  code: string;
+  /** The audit's scope, which the register stores as the record title. */
+  title: string;
+  auditType: string | null;
+  /** The framework as the workbook wrote it, e.g. `ISO 27001:2022`. */
+  framework: string | null;
+  frameworkId: string | null;
+  leadAuditor: string | null;
+  plannedStart: string | null;
+  plannedEnd: string | null;
+  status: string;
+  state: AuditState;
+  /** Days overdue, or days until the planned start for an upcoming audit. */
+  days: number;
+}
+
+export interface AuditSchedule {
+  /** False when the Company has no audit schedule at all. */
+  configured: boolean;
+  registerCode: string;
+  counts: {
+    open: number;
+    overdue: number;
+    inProgress: number;
+    upcoming: number;
+    closed: number;
+  };
+  items: AuditScheduleItem[];
+}
+
+/**
+ * One entry of a KPI's declared framework mapping, resolved against the shared
+ * frameworks. `scope` is `framework` only when the entry names exactly one
+ * shared framework; an entry that cannot be resolved stays readable text.
+ */
+export interface FrameworkMappingSegment {
+  /** The entry exactly as the workbook wrote it, e.g. `ISO 9001:2015 (9.1.2)`. */
+  text: string;
+  /** The name before any clause list, e.g. `ISO 9001:2015`. */
+  label: string;
+  /** The clause list inside the parentheses; null when none was given. */
+  clauses: string | null;
+  scope: "framework" | "all" | "unresolved";
+  frameworkId: string | null;
+}
+
 export interface KpiCatalogueEntry {
   id: string;
   code: string;
@@ -2099,12 +2204,42 @@ export interface KpiCatalogueEntry {
   status: string;
   /** Null where the schema carries no such field — printed as "—". */
   perspective: string | null;
+  /**
+   * The framework clause list the Company *declared* for this KPI in the
+   * workbook, verbatim. A declared intent, not a governed control mapping.
+   */
   framework: string | null;
+  /** Absent on responses from an API build that predates resolved mappings. */
+  frameworkLinks?: FrameworkMappingSegment[];
+  defaultDataSource?: string | null;
+  /** The role the workbook suggests as owner; never the binding owner. */
+  ownerSuggestion?: string | null;
   configurationCount: number;
   activeConfigurationCount: number;
   configurationStatus: "ACTIVE" | "CONFIGURED_INACTIVE" | "NOT_CONFIGURED";
   owners: string[];
   departments: string[];
+}
+
+/** One KPI for its detail page: its catalogue entry and measured performance. */
+export interface KpiDefinitionDetail extends KpiCatalogueEntry {
+  summary: {
+    measured: number;
+    meetingTarget: number;
+    missingTarget: number;
+    achievementRate: number | null;
+    latest: {
+      id: string;
+      code: string;
+      period: string;
+      targetValue: number | null;
+      actualValue: number | null;
+      variancePercentage: number | null;
+      ragStatus: string | null;
+      targetMet: boolean;
+      approvalStatus: string;
+    } | null;
+  };
 }
 
 export interface KpiTraceabilityRef {
@@ -2224,6 +2359,8 @@ export interface KpiAnalytics {
     period: string;
     ragStatus: string | null;
     approvalStatus: string;
+    /** Absent on responses from an API build that predates KPI detail pages. */
+    definitionId?: string;
     definitionCode: string;
     definitionName: string;
     unit: string;

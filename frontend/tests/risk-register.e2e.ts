@@ -187,6 +187,44 @@ async function installRiskMock(
     if (/\/api\/v1\/records\/[A-Z]+\/[^/]+\/comments$/.test(path)) {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ success: true, data: [] }) });
     }
+    // The Connected Records panel also renders on every detail page; an empty
+    // tree keeps an unmocked 404 out of the console-error assertions.
+    const connectedMatch = path.match(
+      /^\/api\/v1\/connected-records\/([A-Z_]+)\/([^/]+)$/,
+    );
+    if (connectedMatch) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          success({
+            root: {
+              key: `root:${connectedMatch[1]}:${connectedMatch[2]}`,
+              entityType: connectedMatch[1],
+              entityId: connectedMatch[2],
+              code: null,
+              title: "Risk",
+              subtitle: null,
+              status: null,
+              badgeTone: "grey",
+              relationship: null,
+              route: null,
+              children: [],
+            },
+            availablePeriods: [],
+            selectedPeriod: null,
+            availableVersions: [],
+            selectedVersionId: null,
+            summary: {
+              uniqueCounts: {},
+              sharedRecordCount: 0,
+              declaredUnmappedCount: 0,
+            },
+            meta: { redactedBranches: [] },
+          }),
+        ),
+      });
+    }
 
     if (["POST", "PATCH", "PUT", "DELETE"].includes(method)) {
       if (

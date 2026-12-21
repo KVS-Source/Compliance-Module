@@ -537,7 +537,7 @@ function ControlLinkSection({
             .map((entry) => (
               <li key={entry.id} data-testid={`evidence-control-link-${entry.control.id}`}>
                 <div>
-                  <Link to={`/controls/${entry.control.id}`}>
+                  <Link to={`/compliance/controls/${entry.control.id}`}>
                     {entry.control.code} · {entry.control.title}
                   </Link>
                   <p className="muted">
@@ -788,7 +788,7 @@ function CheckpointLinkSection({
                 data-testid={`evidence-checkpoint-link-${entry.checkpoint.id}`}
               >
                 <div>
-                  <Link to={`/checkpoints/${entry.checkpoint.id}`}>
+                  <Link to={`/compliance/checkpoints/${entry.checkpoint.id}`}>
                     {entry.checkpoint.code} · {entry.checkpoint.title}
                   </Link>
                   <p className="muted">
