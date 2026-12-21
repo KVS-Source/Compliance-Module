@@ -16,6 +16,48 @@ privately supplied workbook. Workbook upload does not provision user accounts or
 upload evidence file bytes. Derived dashboard sheets are recalculated from the
 database, not imported as fixed numbers.
 
+## Safe local database upgrade
+
+The API runs a migration preflight check at startup (`assertMigrationsApplied`)
+and refuses to bind its port if `_prisma_migrations` is missing or behind the
+migrations under `backend/prisma/migrations/`. This prevents runtime `P2022` /
+HTTP 500 errors caused by starting a newer build against an unmigrated schema.
+
+When upgrading an existing local database (for example, to apply
+`20261213090000_review_p0_integrity`):
+
+1. Stop the running backend process before applying migrations.
+2. Confirm which database `DATABASE_URL` in `backend/.env` targets (host, port,
+   and database name). Never point `DATABASE_URL_TEST` at a database you need.
+3. Back up the database before migrating:
+
+   ```bash
+   pg_dump --format=custom --file=backup-$(date +%Y%m%d-%H%M).dump "$DATABASE_URL"
+   ```
+
+4. Inspect pending migrations without changing data:
+
+   ```bash
+   npx prisma migrate status --schema backend/prisma/schema.prisma
+   ```
+
+5. Apply pending migrations in place (preserving existing rows and backfilling
+   new columns):
+
+   ```bash
+   npm run prisma:generate --prefix backend
+   npm run prisma:migrate --prefix backend
+   ```
+
+6. Verify the applied schema, enums, checksums, and triggers (read-only):
+
+   ```bash
+   npm run verify:catalogue -- DATABASE_URL
+   ```
+
+7. Restart the backend and frontend servers. Never run `prisma migrate reset`
+   or `docker compose down -v` against a populated database.
+
 ## Operational account initialization
 
 Never seed an operational database. The existing command is named
@@ -70,6 +112,31 @@ metadata without its stored file cannot satisfy an evidence gate.
 Repeated workbook imports use checksum/idempotency safeguards. A replay returns
 the stored report and does not perform another write. Review preview errors,
 skipped rows and report counts before selecting an intentional new import key.
+
+### Repairing policy framework mappings from an earlier import
+
+Before the importer resolved every framework in a policy's `Framework` cell, a
+policy declared against `DPDPA 2023; GDPR; HIPAA` was mapped to the first
+framework only. Fixing the importer corrects new imports, but a workbook already
+committed is skipped on replay. To see what an earlier import left out, run, from
+`backend/`, against the Company's own database connection:
+
+```bash
+npm run backfill:policy-frameworks -- --tenant GENBIOCA
+```
+
+This is a dry run. It reads the row payloads the import stored — no copy of the
+workbook is needed — and lists, per policy version, the frameworks the workbook
+declares but the platform does not hold. Re-run with `--commit` to write them. The
+command is additive and idempotent: it never re-adds a mapping someone removed
+deliberately, attributes each row to the user who committed the original import,
+and writes one audit event per policy version.
+
+It writes only to versions still in `DRAFT` or `REJECTED`. A version that has been
+submitted or approved cannot have its framework lineage changed — the database
+refuses it, because that would alter what was approved — so those are reported
+instead, with the frameworks to add. Create a new version of the policy, map the
+frameworks and take it through the normal approval.
 
 The selected company governs all reads and writes. A 0% or empty dashboard in a
 different company does not prove imported records are missing. Working-location

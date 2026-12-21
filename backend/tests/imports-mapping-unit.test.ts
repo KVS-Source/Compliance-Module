@@ -147,6 +147,65 @@ describe("framework resolution", () => {
     expect(resolver().resolve("PCI DSS 4.0")).toBeUndefined();
     expect(resolver().resolve(null)).toBeUndefined();
   });
+
+  it("resolves every framework in a multi-framework cell, in the order written", () => {
+    // `20_Policy_Register` declares POL-004 as exactly this. Keeping only the
+    // leading entry dropped GDPR and HIPAA from the policy's mappings.
+    expect(resolver().resolveAll("DPDPA 2023; GDPR; HIPAA")).toEqual([
+      "dpdpa",
+      "gdpr",
+      "hipaa",
+    ]);
+    expect(resolver().resolveAll("ISO 27001:2022; HIPAA")).toEqual([
+      "iso27001",
+      "hipaa",
+    ]);
+  });
+
+  it("resolves one half of a combined framework", () => {
+    // The master row is `SOC 1 & SOC 2`; the workbook's policy and KPI cells
+    // write `SOC 2`. Without the alias POL-013's second mapping is lost.
+    const instance = resolver();
+    expect(instance.resolve("SOC 2")).toBe("soc");
+    expect(instance.resolve("SOC 1")).toBe("soc");
+    expect(instance.resolveAll("ISO 27001:2022; SOC 2")).toEqual([
+      "iso27001",
+      "soc",
+    ]);
+  });
+
+  it("does not let an alias displace a framework registered in its own right", () => {
+    const aliasLast = new FrameworkResolver();
+    aliasLast.register("SOC 2", "standalone");
+    aliasLast.register("SOC 1 & SOC 2", "combined");
+    expect(aliasLast.resolve("SOC 2")).toBe("standalone");
+
+    const aliasFirst = new FrameworkResolver();
+    aliasFirst.register("SOC 1 & SOC 2", "combined");
+    aliasFirst.register("SOC 2", "standalone");
+    expect(aliasFirst.resolve("SOC 2")).toBe("standalone");
+  });
+
+  it("skips company-wide and unknown entries without losing the rest", () => {
+    // `SA 8000:2014; All` is how the workbook marks a policy that applies
+    // everywhere; no single framework can hold that, so only SA 8000 maps.
+    expect(resolver().resolveAll("SA 8000:2014; All")).toEqual(["sa8000"]);
+    expect(resolver().resolveAll("All")).toEqual([]);
+    expect(resolver().resolveAll("PCI DSS 4.0; HIPAA")).toEqual(["hipaa"]);
+  });
+
+  it("returns each framework once even if the cell repeats it", () => {
+    expect(resolver().resolveAll("HIPAA; ISO 9001:2015; HIPAA")).toEqual([
+      "hipaa",
+      "iso9001",
+    ]);
+  });
+
+  it("returns nothing for an empty cell", () => {
+    expect(resolver().resolveAll(null)).toEqual([]);
+    expect(resolver().resolveAll("")).toEqual([]);
+    expect(resolver().resolveAll("  ")).toEqual([]);
+  });
 });
 
 describe("financial-year period windows", () => {
@@ -252,10 +311,40 @@ describe("sheet table", () => {
     expect(table.dataRows()[0]!.rowNumber).toBe(4);
   });
 
-  it("stops at the blank row so an appendix is never read as data", () => {
-    const table = SheetTable.from(sheet, 3);
+  it("never reads an appendix below a blank row as data, and says so", () => {
+    const table = SheetTable.from(sheet, 3, { keyHeader: "gap id" });
     const codes = table.dataRows().map((row) => row.cell("gap id"));
     expect(codes).toEqual(["GAP-001", "GAP-002"]);
+    expect(table.ignoredRows.map((row) => row.rowNumber)).toEqual([7, 8]);
+    expect(table.ignoredRows[0]!.reason).toMatch(/blank row 6/);
+  });
+
+  // Review finding F06: a blank interior row used to hide every later record.
+  it("keeps a record typed below an accidental blank row and flags it", () => {
+    const table = SheetTable.from(
+      {
+        name: "Gaps",
+        position: 1,
+        rows: [
+          ["Gap ID", "Severity", "Status"],
+          [],
+          ["GAP-001", "Major", "Open"],
+          [],
+          ["GAP-117", "Minor", "Open"],
+          ["I=5 | 5 | 10", "15", "20"],
+          ["Note", "free text"],
+        ],
+      },
+      1,
+      { keyHeader: "gap id" },
+    );
+    expect(
+      table.dataRows().map((row) => [row.cell("gap id"), row.afterGap]),
+    ).toEqual([
+      ["GAP-001", false],
+      ["GAP-117", true],
+    ]);
+    expect(table.ignoredRows.map((row) => row.rowNumber)).toEqual([6, 7]);
   });
 
   it("reports the required columns a sheet does not provide", () => {

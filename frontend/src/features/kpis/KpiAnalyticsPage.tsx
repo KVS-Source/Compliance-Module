@@ -5,7 +5,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ChartSection,
   HorizontalBars,
@@ -66,6 +66,10 @@ const number = (value: number | null) =>
 export function KpiAnalyticsPage() {
   const { user } = useAuth();
   const { contextVersion } = useTenant();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Seeded from `?period=` so a dashboard trend column opens this page already
+  // narrowed to that reporting period.
+  const period = searchParams.get("period")?.trim() ?? "";
   const [frequency, setFrequency] = useState("");
   const [ownerId, setOwnerId] = useState("");
   const [departmentId, setDepartmentId] = useState("");
@@ -78,8 +82,16 @@ export function KpiAnalyticsPage() {
         frequency: frequency || undefined,
         ownerId: ownerId || undefined,
         departmentId: departmentId || undefined,
+        period: period || undefined,
       }),
-    [contextVersion, user?.activeCompany.id, frequency, ownerId, departmentId],
+    [
+      contextVersion,
+      user?.activeCompany.id,
+      frequency,
+      ownerId,
+      departmentId,
+      period,
+    ],
   );
 
   // Filter options are best-effort: a role without the master-data read
@@ -144,6 +156,25 @@ export function KpiAnalyticsPage() {
           </>
         }
       />
+
+      {period ? (
+        <div className="assessment-filter-notice" data-testid="kpi-period-filter">
+          <span>
+            Showing KPI actuals for reporting period <strong>{period}</strong>.
+          </span>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              next.delete("period");
+              setSearchParams(next, { replace: true });
+            }}
+          >
+            Clear period filter
+          </button>
+        </div>
+      ) : null}
 
       <div className="toolbar" data-testid="kpi-analytics-filters">
         <label className="toolbar-select">
@@ -341,7 +372,17 @@ export function KpiAnalyticsPage() {
                       <tr key={row.id}>
                         <th scope="row">
                           <span className="list-row-copy">
-                            <strong>{row.definitionName}</strong>
+                            {row.definitionId ? (
+                              <Link
+                                className="link-text"
+                                to={`/kpi/definitions/${row.definitionId}`}
+                                aria-label={`Open ${row.definitionCode} ${row.definitionName}`}
+                              >
+                                <strong>{row.definitionName}</strong>
+                              </Link>
+                            ) : (
+                              <strong>{row.definitionName}</strong>
+                            )}
                             <span className="mono">
                               {row.definitionCode} · {row.unit}
                             </span>

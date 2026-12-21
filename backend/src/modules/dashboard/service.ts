@@ -23,7 +23,7 @@ export class DashboardService {
         ? this.repository.organisation(tenantId)
         : Promise.resolve(null),
       may(permissions, "frameworks:read")
-        ? this.repository.frameworks()
+        ? this.repository.frameworks(tenantId)
         : Promise.resolve(null),
     ]);
     return { kpis, risks, organisation, frameworks };

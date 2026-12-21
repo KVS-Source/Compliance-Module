@@ -79,6 +79,7 @@ const requiredLiveChildRoutes = [
     path: "kpi/configuration/:configurationId/targets",
     component: "KpiTargetsPage",
   },
+  { path: "kpi/definitions/:definitionId", component: "KpiDetailPage" },
   { path: "compliance/risks/:riskId", component: "RiskDetailPage" },
   {
     path: "compliance/policies/:policyId",
@@ -281,14 +282,14 @@ const protectedLivePatterns =
 // Submission navigation is LIVE-only: no In Development or Awaiting Access
 // badge may reach a client. Deferred routes live outside navigation metadata.
 if (
-  protectedLivePatterns !== 62 ||
+  protectedLivePatterns !== 63 ||
   statusCounts.IN_DEVELOPMENT !== 0 ||
   statusCounts.AWAITING_INTEGRATION !== 0 ||
   statusCounts.COMPATIBILITY !== 13 ||
   visiblePaths.length !== 48
 ) {
   failures.push(
-    `${displayPath(routeDefinitionsPath)} — expected 62 protected LIVE route patterns, 0 visible IN_DEVELOPMENT routes, 0 AWAITING_INTEGRATION routes, 13 hidden COMPATIBILITY routes and 48 visible navigation routes; found ${JSON.stringify(statusCounts)}, ${visiblePaths.length} visible, ${protectedLivePatterns} protected LIVE patterns`,
+    `${displayPath(routeDefinitionsPath)} — expected 63 protected LIVE route patterns, 0 visible IN_DEVELOPMENT routes, 0 AWAITING_INTEGRATION routes, 13 hidden COMPATIBILITY routes and 48 visible navigation routes; found ${JSON.stringify(statusCounts)}, ${visiblePaths.length} visible, ${protectedLivePatterns} protected LIVE patterns`,
   );
 }
 

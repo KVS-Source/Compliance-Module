@@ -44,6 +44,22 @@ export const directionDescription = (direction: KpiDirection) => {
   }
 };
 
+/** Badge tone for a RAG status; an unrated value is neutral, not green. */
+export const ragTone = (
+  rag: string | null | undefined,
+): "green" | "amber" | "red" | "grey" => {
+  switch (rag) {
+    case "GREEN":
+      return "green";
+    case "AMBER":
+      return "amber";
+    case "RED":
+      return "red";
+    default:
+      return "grey";
+  }
+};
+
 export const approvalStatusLabel = (status: SubmissionStatus) =>
   status.replaceAll("_", " ");
 

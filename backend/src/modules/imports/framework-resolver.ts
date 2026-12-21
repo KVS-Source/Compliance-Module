@@ -28,6 +28,16 @@ export class FrameworkResolver {
 
   register(code: string, id: string) {
     this.byCode.set(compact(code), id);
+    // A framework master row can carry several reports joined by `&` —
+    // `SOC 1 & SOC 2` — while other sheets cite one half of it as `SOC 2`.
+    // Each half resolves to the combined framework. An alias never displaces a
+    // code that is registered in its own right.
+    if (code.includes("&")) {
+      for (const part of code.split("&")) {
+        const alias = compact(part);
+        if (alias !== "" && !this.byCode.has(alias)) this.byCode.set(alias, id);
+      }
+    }
     this.codes = [...this.byCode.keys()].sort((a, b) => b.length - a.length);
   }
 
@@ -65,6 +75,26 @@ export class FrameworkResolver {
       if (resolved) return resolved;
     }
     return undefined;
+  }
+
+  /**
+   * Resolves every reference in a multi-value cell such as
+   * `DPDPA 2023; GDPR; HIPAA`, in the order written and without duplicates.
+   *
+   * A policy can cover several frameworks, so keeping only the leading entry —
+   * as `resolvePrimary` does — silently drops mappings the workbook states.
+   * Entries that name no registered framework are skipped, as are company-wide
+   * entries like `All frameworks`, which no single framework can hold.
+   */
+  resolveAll(reference: string | null | undefined): string[] {
+    const text = normaliseText(reference ?? null);
+    if (text === undefined) return [];
+    const ids: string[] = [];
+    for (const part of text.split(/[;,]/)) {
+      const resolved = this.resolve(part);
+      if (resolved && !ids.includes(resolved)) ids.push(resolved);
+    }
+    return ids;
   }
 
   get size() {

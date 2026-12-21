@@ -15,6 +15,13 @@ export const PRODUCTION_PERMISSIONS = [
   ["locations:write", "Create and update Company locations"],
   ["units:write", "Create and update Company organisation units"],
   ["frameworks:read", "Read frameworks and rules"],
+  /**
+   * Activating or deactivating a framework changes which obligations the
+   * Company is measured against, so it is an administrative decision rather
+   * than a read. It is deliberately not part of `readOnly` below: a profile
+   * that may only read must not be able to narrow the compliance scope.
+   */
+  ["frameworks:adopt", "Activate and deactivate Company frameworks"],
   ["kpis:read", "Read KPI definitions and goals"],
   ["kpi-config:write", "Create and update Company KPI configurations"],
   ["kpi-target:write", "Create and update Company KPI targets"],

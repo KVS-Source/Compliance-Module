@@ -413,6 +413,88 @@ async function installMockApi(
         ),
       });
     }
+    if (path.startsWith("/api/v1/connected-records/")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          success({
+            root: {
+              key: "root:KPI_DEFINITION:80000000-0000-4000-8000-000000000001",
+              entityType: "KPI_DEFINITION",
+              entityId: "80000000-0000-4000-8000-000000000001",
+              code: "KPI-001",
+              title: "Customer Satisfaction Score",
+              subtitle: "QUARTERLY · %",
+              status: "ACTIVE",
+              badgeTone: "green",
+              relationship: null,
+              route: "/kpi/definitions/80000000-0000-4000-8000-000000000001",
+              defaultExpanded: true,
+              children: [
+                {
+                  key: "kpi:frameworks",
+                  entityType: "GROUP",
+                  entityId: null,
+                  code: null,
+                  title: "Frameworks",
+                  subtitle: null,
+                  status: null,
+                  badgeTone: "grey",
+                  relationship: null,
+                  route: null,
+                  defaultExpanded: true,
+                  count: 1,
+                  emptyMessage: "No frameworks mapped.",
+                  children: [
+                    {
+                      key: "kpi:fw:iso",
+                      entityType: "FRAMEWORK",
+                      entityId: "fw-1",
+                      code: "ISO-27001",
+                      title: "ISO/IEC 27001 (2022)",
+                      subtitle: "1 control · 1 mapped rule",
+                      status: "Active",
+                      badgeTone: "green",
+                      relationship: "mapped through Control CTL-001",
+                      route: "/master/frameworks/fw-1/rules",
+                      defaultExpanded: false,
+                      children: [],
+                    },
+                  ],
+                },
+                {
+                  key: "kpi:risks",
+                  entityType: "GROUP",
+                  entityId: null,
+                  code: null,
+                  title: "Risks",
+                  subtitle: null,
+                  status: null,
+                  badgeTone: "grey",
+                  relationship: null,
+                  route: null,
+                  defaultExpanded: true,
+                  count: 0,
+                  emptyMessage: "No risk raised for 2026-Q1.",
+                  children: [],
+                },
+              ],
+            },
+            availablePeriods: ["2026-Q1"],
+            selectedPeriod: "2026-Q1",
+            availableVersions: [],
+            selectedVersionId: null,
+            summary: {
+              uniqueCounts: { FRAMEWORK: 1, CONTROL: 1 },
+              sharedRecordCount: 0,
+              declaredUnmappedCount: 0,
+            },
+            meta: { redactedBranches: [] },
+          }),
+        ),
+      });
+    }
     if (path === "/api/v1/notifications") {
       const unavailable =
         typeof summary === "object" &&
@@ -1075,20 +1157,12 @@ test("KPI Mapping renders the live governed traceability chain", async ({
   await installMockApi(page, true);
   await page.goto("/kpi/mapping");
   await expect(page.getByTestId("kpi-traceability-page")).toBeVisible();
-  await expect(page.getByTestId("kpi-traceability-chain")).toBeVisible();
-  for (const label of [
-    "Policy",
-    "Framework",
-    "Rule",
-    "Evidence",
-    "Control",
-    "KPI",
-    "Target vs Actual",
-    "Risk",
-  ]) {
-    await expect(page.getByText(label, { exact: true })).toBeVisible();
-  }
-  await expect(page.getByText("8/8 nodes linked")).toBeVisible();
+  const tree = page.getByTestId("kpi-traceability-chain");
+  await expect(tree).toBeVisible();
+  await expect(tree.getByText("Frameworks", { exact: true })).toBeVisible();
+  await expect(tree.getByRole("link", { name: "ISO/IEC 27001 (2022)" })).toBeVisible();
+  await expect(tree.getByText("mapped through Control CTL-001")).toBeVisible();
+  await expect(tree.getByText("No risk raised for 2026-Q1.")).toBeVisible();
   await expect(page.getByText("31%", { exact: true })).toHaveCount(0);
 });
 

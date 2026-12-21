@@ -9,21 +9,21 @@ TypeScript, Vite, Express 5, Prisma and PostgreSQL 16.
 | --- | --- |
 | Access | Sign-in, refresh/logout, company selection, password change, session revocation and administrator-managed recovery |
 | Administration | Company creation, user management/import, fixed role-profile assignment, departments, locations and organisation units |
-| Masters | Shared frameworks/rules, KPI definitions and frequency usage; approved imports maintain shared masters |
+| Masters | Shared frameworks/rules (clause, theme, criticality, frequency and this Company's per-rule Control coverage), per-Company framework activation, KPI definitions and frequency usage; approved imports maintain shared masters |
 | Policies and controls | Versioning, independent approval, framework/rule/control mappings, checkpoints and reviews |
-| KPIs | Configuration, versioned targets, target approval, individual/grid actual entry, actual approval, calculations and mapping |
+| KPIs | Configuration with one-click enable/disable, versioned targets, target approval, individual/grid actual entry, actual approval, calculations, a KPI detail page and the workbook's declared framework mapping |
 | Risks | Automatic KPI risks, manual risks, ownership, reviews, treatment, residual scoring, closure/reopening |
 | Evidence | Records, upload/download/preview, links, submission/review and evidence-gated approvals/closures |
 | Remediation | Gaps, CAPAs, ownership, due dates and evidence-gated closure/reopening |
 | Work | My Work, tasks, in-app notifications, comments and saved register views |
-| Dashboard | Calculated compliance percentage, trends, coverage, risks, aging and action queues |
-| Reports | Ten on-demand reports, filters, CSV/PDF output and as-of reporting |
+| Dashboard | Calculated compliance percentage, trends, coverage, risks, aging, action queues, the audit schedule (overdue and upcoming audits) and drill-through from charts to the filtered register |
+| Reports | Ten on-demand reports, filters, CSV/PDF output, as-of reporting and row links to the underlying record |
 | Data | XLSX/CSV preview, validation, explicit commit, history and operational registers |
 | GenRAC | Connection status and configured CSV-adapter test/preview/synchronization |
 | Settings | Location display preference, timezone/date/time preferences and optional device location |
 | Audit | Searchable, exportable append-only activity history |
 
-The route guard verifies 48 visible navigation entries and 62 protected live
+The route guard verifies 48 visible navigation entries and 63 protected live
 route patterns, including detail pages. Permissions govern available actions.
 The dashboard percentage comes from measured KPI actuals in the selected company;
 it is not fixed at 31%. The working-location preference does not filter records.
@@ -135,7 +135,9 @@ npm run verify:catalogue
 ```
 
 Build the frontend before backend delivery tests. Integration tests reset only the
-configured disposable test database for each file. Never point `DATABASE_URL_TEST`
+configured disposable test database for each file. To run one file (each still on a
+fresh schema and seed), pass its name: `npm run test:integration --prefix backend --
+tests/framework-adoption-api.test.ts`. Never point `DATABASE_URL_TEST`
 at data you need. The runner rejects the development connection and production
 environments/names. Catalogue verification is read-only; it checks tables, enums,
 migration checksums and named safeguards. Pass `DATABASE_URL` to check the
@@ -167,6 +169,18 @@ current results; pending tests are not passes.
 - MFA, SSO and right-to-erasure workflows are not implemented.
 - Permission profiles are fixed; free-form role design is not available.
 - Shared framework/KPI master writes use approved imports, not editable master forms.
+- Activating or deactivating a framework is a Company decision recorded in
+  `tenant_frameworks`; it narrows that Company's dashboard and framework-compliance
+  report and never changes the shared framework or any other Company. It needs the
+  `frameworks:adopt` permission (Company Administrator and Compliance Manager).
+- A policy version's framework mappings cannot change once it is submitted
+  (database-enforced). Mappings the workbook declares for an already-approved
+  version are added by creating a new version and approving it; see
+  `npm run backfill:policy-frameworks` in [operations](docs/release/operations.md).
+- The dashboard's audit schedule reads the Company's `AUDIT_SCHEDULE` register
+  (workbook sheet `12_Audit_Schedule`). An audit is overdue when its planned end
+  date has passed without closure, whatever its status says; a Company with no such
+  register is shown "no audit schedule", not "no audits".
 - Hosting, TLS, backup retention/PITR, monitoring, repository protection and release
   approval remain operator responsibilities.
 
@@ -182,7 +196,7 @@ it does not authorize or implement a major-version migration.
 ## Structure and handoff
 
 Run only `frontend/` and `backend/`. The backend contains the authoritative Prisma
-schema and 25 migrations. `scripts/` contains setup and verification commands.
+schema and 26 migrations. `scripts/` contains setup and verification commands.
 Compose and `deploy/` provide deployment templates. `legacy/` and prototype
 assets are retained references, not alternate runtimes.
 

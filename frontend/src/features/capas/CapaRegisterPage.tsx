@@ -87,12 +87,37 @@ export function CapaRegisterPage() {
     viewQuery,
     applyView,
   } = useRegisterQueryState({
-      keys: ["q", "status", "priority", "overdue"],
+      keys: [
+        "q",
+        "status",
+        "priority",
+        "overdue",
+        "lifecycle",
+        "dueFrom",
+        "dueTo",
+        "noDueDate",
+      ],
     });
   const search = values.q ?? "";
   const status = (values.status ?? "") as CapaStatus | "";
   const priority = (values.priority ?? "") as CapaPriority | "";
   const overdue = values.overdue === "true";
+  // Dashboard CAPA-aging drill-through. Each is validated before it reaches the
+  // API so a hand-edited URL narrows the register or is ignored, never errors.
+  const lifecycle =
+    values.lifecycle === "open" || values.lifecycle === "closed"
+      ? values.lifecycle
+      : undefined;
+  const isoDateParam = (raw: string | undefined) =>
+    raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined;
+  const dueFrom = isoDateParam(values.dueFrom);
+  const dueTo = isoDateParam(values.dueTo);
+  const noDueDate = values.noDueDate === "true";
+  const hasAgingFilter =
+    lifecycle !== undefined ||
+    dueFrom !== undefined ||
+    dueTo !== undefined ||
+    noDueDate;
   const { draftSearch, setDraftSearch } = useDebouncedSearchParam(
     search,
     updateParams,
@@ -120,6 +145,10 @@ export function CapaRegisterPage() {
         status: status || undefined,
         priority: priority || undefined,
         overdue: overdue || undefined,
+        ...(lifecycle ? { lifecycle } : {}),
+        ...(dueFrom ? { dueFrom } : {}),
+        ...(dueTo ? { dueTo } : {}),
+        ...(noDueDate ? { noDueDate } : {}),
         orderBy: orderBy || undefined,
         order: orderBy ? order : undefined,
       }),
@@ -131,6 +160,10 @@ export function CapaRegisterPage() {
       status,
       priority,
       overdue,
+      lifecycle,
+      dueFrom,
+      dueTo,
+      noDueDate,
       orderBy,
       order,
       version,
@@ -140,7 +173,9 @@ export function CapaRegisterPage() {
   const meta = resource.data?.meta;
   const total = meta?.total ?? 0;
   const totalPages = meta?.totalPages ?? 1;
-  const filtered = Boolean(search || status || priority || overdue);
+  const filtered = Boolean(
+    search || status || priority || overdue || hasAgingFilter,
+  );
 
   const applySearch = (event: FormEvent) => {
     event.preventDefault();
@@ -179,6 +214,41 @@ export function CapaRegisterPage() {
         currentQuery={viewQuery}
         onApply={applyView}
       />
+      {hasAgingFilter ? (
+        // A dashboard aging band applies filters the filter bar has no control
+        // for, so they are stated and clearable here rather than silently
+        // narrowing the register.
+        <div className="assessment-filter-notice" data-testid="capa-aging-filter">
+          <span>
+            Showing{lifecycle === "open" ? " open" : lifecycle === "closed" ? " closed" : ""}{" "}
+            CAPAs
+            {noDueDate
+              ? " with no due date recorded"
+              : dueFrom && dueTo
+                ? ` due ${dueFrom} to ${dueTo}`
+                : dueFrom
+                  ? ` due on or after ${dueFrom}`
+                  : dueTo
+                    ? ` due on or before ${dueTo}`
+                    : ""}
+            .
+          </span>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={() =>
+              updateParams({
+                lifecycle: "",
+                dueFrom: "",
+                dueTo: "",
+                noDueDate: "",
+              })
+            }
+          >
+            Clear aging filter
+          </button>
+        </div>
+      ) : null}
       <form className="filter-bar deadline-filter-bar" onSubmit={applySearch}>
         <label className="filter-search">
           <span className="sr-only">Search CAPAs</span>

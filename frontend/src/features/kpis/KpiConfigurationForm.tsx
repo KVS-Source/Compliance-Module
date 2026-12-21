@@ -353,11 +353,17 @@ export function KpiConfigurationForm({ configuration, onClose, onSaved }: Props)
               aria-describedby="config-department-error"
             >
               <option value="">Not scoped to a department</option>
-              {(reference.data?.departments ?? []).map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.code} · {department.name}
-                </option>
-              ))}
+              {(reference.data?.departments ?? [])
+                .filter(
+                  (department) =>
+                    department.status === "ACTIVE" ||
+                    department.id === form.departmentId,
+                )
+                .map((department) => (
+                  <option key={department.id} value={department.id}>
+                    {department.code} · {department.name}
+                  </option>
+                ))}
             </select>
             <div className="error" id="config-department-error" role="alert">
               {errorFor("departmentId")}
@@ -378,11 +384,16 @@ export function KpiConfigurationForm({ configuration, onClose, onSaved }: Props)
               aria-describedby="config-unit-error"
             >
               <option value="">Not scoped to a unit</option>
-              {(reference.data?.units ?? []).map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unit.code} · {unit.name}
-                </option>
-              ))}
+              {(reference.data?.units ?? [])
+                .filter(
+                  (unit) =>
+                    unit.status === "ACTIVE" || unit.id === form.orgUnitId,
+                )
+                .map((unit) => (
+                  <option key={unit.id} value={unit.id}>
+                    {unit.code} · {unit.name}
+                  </option>
+                ))}
             </select>
             <div className="error" id="config-unit-error" role="alert">
               {errorFor("orgUnitId")}
@@ -400,11 +411,17 @@ export function KpiConfigurationForm({ configuration, onClose, onSaved }: Props)
               aria-describedby="config-location-error"
             >
               <option value="">Not scoped to a location</option>
-              {(reference.data?.locations ?? []).map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.code} · {location.name}
-                </option>
-              ))}
+              {(reference.data?.locations ?? [])
+                .filter(
+                  (location) =>
+                    location.status === "ACTIVE" ||
+                    location.id === form.orgLocationId,
+                )
+                .map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.code} · {location.name}
+                  </option>
+                ))}
             </select>
             <div className="error" id="config-location-error" role="alert">
               {errorFor("orgLocationId")}
@@ -440,11 +457,16 @@ export function KpiConfigurationForm({ configuration, onClose, onSaved }: Props)
               aria-describedby="config-owner-error"
             >
               <option value="">Select an owner</option>
-              {(reference.data?.users ?? []).map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.code} · {entry.name}
-                </option>
-              ))}
+              {(reference.data?.users ?? [])
+                .filter(
+                  (entry) =>
+                    entry.status === "ACTIVE" || entry.id === form.ownerId,
+                )
+                .map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.code} · {entry.name}
+                  </option>
+                ))}
             </select>
             <div className="error" id="config-owner-error" role="alert">
               {errorFor("ownerId")}
@@ -467,11 +489,16 @@ export function KpiConfigurationForm({ configuration, onClose, onSaved }: Props)
               <option value="">
                 Any user holding kpi-target:approve may decide
               </option>
-              {(reference.data?.users ?? []).map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.code} · {entry.name}
-                </option>
-              ))}
+              {(reference.data?.users ?? [])
+                .filter(
+                  (entry) =>
+                    entry.status === "ACTIVE" || entry.id === form.approverId,
+                )
+                .map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.code} · {entry.name}
+                  </option>
+                ))}
             </select>
             <div className="error" id="config-approver-error" role="alert">
               {errorFor("approverId")}

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Eye, Inbox, RefreshCw, Search } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { PageHeader } from "../../components/feedback/PageHeader";
@@ -9,6 +10,7 @@ import { useApiResource } from "../../hooks/useApiResource";
 import { auditApi, type AuditEvent } from "../../services/auditApi";
 import { API_BASE_URL } from "../../config/api";
 import { getAccessToken } from "../../services/apiClient";
+import { auditEventRoute } from "../../utils/entityRoutes";
 
 const PAGE_SIZE = 20;
 
@@ -178,7 +180,19 @@ export function AuditTrailPage() {
                       <td><Badge>{event.source}</Badge></td>
                       <td>{event.action}</td>
                       <td>{event.entityType}</td>
-                      <td className="mono">{event.recordCode ?? "—"}</td>
+                      <td className="mono">
+                        {auditEventRoute(event.entityType, event.entityId, hasPermission) ? (
+                          <Link
+                            className="link-text"
+                            to={auditEventRoute(event.entityType, event.entityId, hasPermission)!}
+                            aria-label={`Open ${event.entityType} record ${event.recordCode ?? ""}`.trim()}
+                          >
+                            {event.recordCode ?? "Open record"}
+                          </Link>
+                        ) : (
+                          (event.recordCode ?? "—")
+                        )}
+                      </td>
                       <td>{event.user?.name ?? "System"}</td>
                       <td>{event.success ? "Success" : "Failure"}</td>
                       <td>
@@ -234,6 +248,17 @@ export function AuditTrailPage() {
             <div className="card-pad">
               <p><strong>Source:</strong> {selected.source}{selected.storedSource === "IMPORT" ? " (imported historical event)" : ""}</p>
               <p><strong>Record:</strong> {selected.recordCode ?? selected.entityId ?? "—"}</p>
+              {auditEventRoute(selected.entityType, selected.entityId, hasPermission) ? (
+                <p>
+                  <Link
+                    className="btn btn-secondary"
+                    to={auditEventRoute(selected.entityType, selected.entityId, hasPermission)!}
+                    onClick={() => setSelected(null)}
+                  >
+                    Open record
+                  </Link>
+                </p>
+              ) : null}
               <p><strong>User:</strong> {selected.user?.name ?? "System"}</p>
               <p><strong>Correlation:</strong> {selected.correlationId ?? "—"}</p>
               <p><strong>Request:</strong> {selected.requestId ?? "—"}</p>

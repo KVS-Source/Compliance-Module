@@ -1,6 +1,7 @@
 import { app, defaultFileStorage } from "./app.js";
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
+import { assertMigrationsApplied } from "./config/migration-preflight.js";
 import { prisma } from "./config/prisma.js";
 import {
   previewExpiresAtFromReport,
@@ -9,6 +10,7 @@ import {
 
 const start = async () => {
   await prisma.$connect();
+  await assertMigrationsApplied(prisma);
   if (env.READINESS_STORAGE_CHECK === "true") {
     await defaultFileStorage.checkReady();
   }
@@ -73,8 +75,19 @@ const start = async () => {
   process.on("SIGINT", () => shutdown("SIGINT"));
 };
 
-void start().catch(async () => {
-  logger.fatal("application startup failed");
+const sanitizeStartupError = (error: unknown): string => {
+  const raw = error instanceof Error ? error.message : String(error);
+  return raw.replace(
+    /postgres(?:ql)?:\/\/[^\s'"]+/gi,
+    "postgresql://[REDACTED]",
+  );
+};
+
+void start().catch(async (error: unknown) => {
+  logger.fatal(
+    { err: sanitizeStartupError(error) },
+    "application startup failed",
+  );
   await prisma.$disconnect().catch(() => undefined);
   process.exit(1);
 });

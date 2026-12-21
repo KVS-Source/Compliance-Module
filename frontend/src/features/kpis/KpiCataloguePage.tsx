@@ -1,6 +1,6 @@
 import { ListChecks } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { PageHeader } from "../../components/feedback/PageHeader";
@@ -10,6 +10,7 @@ import { useTenant } from "../../context/TenantContext";
 import { useApiResource } from "../../hooks/useApiResource";
 import { kpiCatalogueApi } from "../../services/submissionApi";
 import type { KpiCatalogueEntry } from "../../types/api";
+import { FrameworkMappingChips } from "./FrameworkMappingChips";
 
 const humanise = (code: string) =>
   code
@@ -36,9 +37,15 @@ const CONFIGURATION_LABEL: Record<KpiCatalogueEntry["configurationStatus"], stri
 export function KpiCataloguePage({ mode = "catalogue" }: { mode?: "catalogue" | "master" }) {
   const { user } = useAuth();
   const { contextVersion } = useTenant();
-  const [search, setSearch] = useState("");
-  const [frequency, setFrequency] = useState("");
-  const [configuration, setConfiguration] = useState("");
+  const navigate = useNavigate();
+  // Filters are seeded from the URL so other pages can drill in — the Frequency
+  // Master opens this register already narrowed to one frequency.
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get("q") ?? "");
+  const [frequency, setFrequency] = useState(searchParams.get("frequency") ?? "");
+  const [configuration, setConfiguration] = useState(
+    searchParams.get("configuration") ?? "",
+  );
   const resource = useApiResource(kpiCatalogueApi.catalogue, [
     contextVersion,
     user?.activeCompany.id,
@@ -67,14 +74,27 @@ export function KpiCataloguePage({ mode = "catalogue" }: { mode?: "catalogue" | 
     {
       key: "code",
       label: "Code",
-      render: (row) => <span className="mono link-text">{row.code}</span>,
+      render: (row) => (
+        <Link
+          className="mono link-text"
+          to={`/kpi/mapping?kpi=${encodeURIComponent(row.id)}`}
+          aria-label={`Open connected records for ${row.code} ${row.name}`}
+        >
+          {row.code}
+        </Link>
+      ),
     },
     {
       key: "name",
       label: "KPI",
       render: (row) => (
         <span className="list-row-copy">
-          <strong>{row.name}</strong>
+          <Link
+            className="link-text"
+            to={`/kpi/mapping?kpi=${encodeURIComponent(row.id)}`}
+          >
+            <strong>{row.name}</strong>
+          </Link>
           {row.description ? <span>{row.description}</span> : null}
         </span>
       ),
@@ -99,7 +119,12 @@ export function KpiCataloguePage({ mode = "catalogue" }: { mode?: "catalogue" | 
     {
       key: "framework",
       label: "Framework",
-      render: (row) => row.framework ?? "—",
+      render: (row) => (
+        <FrameworkMappingChips
+          links={row.frameworkLinks}
+          fallback={row.framework}
+        />
+      ),
     },
     {
       key: "owners",
@@ -256,6 +281,8 @@ export function KpiCataloguePage({ mode = "catalogue" }: { mode?: "catalogue" | 
             columns={columns}
             caption={isMaster ? "KPI Definition Master" : "KPI Catalogue"}
               pageSize={15}
+              rowLabel={(row) => row.code}
+              onView={(row) => navigate(`/kpi/definitions/${row.id}`)}
             />
           )}
 
@@ -266,11 +293,10 @@ export function KpiCataloguePage({ mode = "catalogue" }: { mode?: "catalogue" | 
             <div>
               <strong>Definitions are shared; configuration is yours</strong>
               <p>
-                KPI definitions are shared master data. What makes one live for
-                this Company is a KPI configuration with an owner, thresholds
-                and an approved target. Category and framework are shown as “—”
-                because this release's KPI definition record does not carry
-                them.
+                KPI definitions are shared master data. Click any KPI code or
+                name to open its Connected Records tree in KPI Mapping, or use
+                the view action to open its definition and Company performance
+                summary.
               </p>
             </div>
           </section>

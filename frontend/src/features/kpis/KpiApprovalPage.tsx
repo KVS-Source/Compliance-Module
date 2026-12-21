@@ -11,7 +11,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { Modal } from "../../components/feedback/Modal";
@@ -410,7 +410,13 @@ export function KpiApprovalPage() {
                         </td>
                         <td>
                           <div className="cell-title">
-                            <strong>{actual.configuration.kpi.name}</strong>
+                            <Link
+                              className="link-text"
+                              to={`/kpi/definitions/${actual.configuration.kpi.id}`}
+                              aria-label={`Open KPI ${actual.configuration.kpi.code} ${actual.configuration.kpi.name}`}
+                            >
+                              <strong>{actual.configuration.kpi.name}</strong>
+                            </Link>
                             <small className="mono">
                               {actual.configuration.kpi.code}
                             </small>
@@ -528,7 +534,15 @@ export function KpiApprovalPage() {
                 <article className="card kpi-manage-card" key={actual.id}>
                   <header className="card-head">
                     <div>
-                      <h2>{actual.configuration.kpi.name}</h2>
+                      <h2>
+                        <Link
+                          className="link-text"
+                          to={`/kpi/definitions/${actual.configuration.kpi.id}`}
+                          aria-label={`Open KPI ${actual.configuration.kpi.code} ${actual.configuration.kpi.name}`}
+                        >
+                          {actual.configuration.kpi.name}
+                        </Link>
+                      </h2>
                       <p className="mono">
                         {actual.code} · {actual.configuration.kpi.code}
                       </p>

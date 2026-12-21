@@ -12,6 +12,7 @@ import { Link, useParams } from "react-router-dom";
 import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { PageHeader } from "../../components/feedback/PageHeader";
+import { ConnectedRecordsTree } from "../../components/traceability/ConnectedRecordsTree";
 import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
@@ -484,6 +485,20 @@ export function PolicyDetailPage() {
               `Active mappings on Version ${updated.version} were saved.`,
             );
           }}
+        />
+
+        <ConnectedRecordsTree
+          entityType="POLICY"
+          entityId={policy.id}
+          queryOptions={{ policyVersionId: focusVersion?.id }}
+          refreshKey={traceVersion}
+          title={
+            focusVersion
+              ? `Connected Records · Version ${focusVersion.version}`
+              : "Connected Records"
+          }
+          description="Frameworks, controls, checkpoints, evidence, and approvals connected to the selected policy version."
+          quietOnError
         />
 
         <PolicyTraceabilityPanel

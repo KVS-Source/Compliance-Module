@@ -26,6 +26,12 @@ interface DataTableProps<T extends { id: string }> {
   onView?: (row: T) => void;
   onEdit?: (row: T) => void;
   onMore?: (row: T) => void;
+  /**
+   * Human-readable name for a row, used in the row-action labels so a screen
+   * reader hears "View C-001" rather than a UUID. Omitted, a row is labelled by
+   * its id exactly as before.
+   */
+  rowLabel?: (row: T) => string;
   selectable?: boolean;
   pageSize?: number;
   orderBy?: string;
@@ -40,6 +46,7 @@ export function DataTable<T extends { id: string }>({
   onView,
   onEdit,
   onMore,
+  rowLabel,
   selectable = false,
   pageSize = 10,
   orderBy = "",
@@ -79,7 +86,9 @@ export function DataTable<T extends { id: string }>({
                   <th key={column.key}>{column.label}</th>
                 ),
               )}
-              {onView || onEdit || onMore ? <th>Actions</th> : null}
+              {onView || onEdit || onMore ? (
+                <th className="actions-col">Actions</th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -95,13 +104,13 @@ export function DataTable<T extends { id: string }>({
                     <td key={column.key}>{column.render(row)}</td>
                   ))}
                   {onView || onEdit || onMore ? (
-                    <td>
+                    <td className="actions-col">
                       <div className="actions">
                         {onView ? (
                           <button
                             className="tiny-btn"
                             type="button"
-                            aria-label={`View ${row.id}`}
+                            aria-label={`View ${rowLabel ? rowLabel(row) : row.id}`}
                             onClick={() => onView(row)}
                           >
                             <Eye size={15} />
@@ -111,7 +120,7 @@ export function DataTable<T extends { id: string }>({
                           <button
                             className="tiny-btn"
                             type="button"
-                            aria-label={`Edit ${row.id}`}
+                            aria-label={`Edit ${rowLabel ? rowLabel(row) : row.id}`}
                             onClick={() => onEdit(row)}
                           >
                             <Pencil size={15} />
@@ -121,7 +130,7 @@ export function DataTable<T extends { id: string }>({
                           <button
                             className="tiny-btn"
                             type="button"
-                            aria-label={`More actions for ${row.id}`}
+                            aria-label={`More actions for ${rowLabel ? rowLabel(row) : row.id}`}
                             onClick={() => onMore(row)}
                           >
                             <Ellipsis size={15} />

@@ -81,6 +81,10 @@ const UAT_USERS = [
       "users:read",
       "organisation:read",
       "frameworks:read",
+      // Matches PRODUCTION_ACCESS_PROFILES.COMPLIANCE_MANAGER and the grant in
+      // 20260823120000_tenant_framework_adoption, so a freshly seeded Company
+      // can set framework scope the same way a migrated one can.
+      "frameworks:adopt",
       "kpis:read",
       "kpi-config:write",
       "kpi-target:write",
@@ -278,7 +282,8 @@ const main = async () => {
   );
   console.log(
     "Next: npm run import:workbook:commit -- --file <workbook.xlsx> " +
-      `--tenant ${tenant.code} --actor ${UAT_USERS[0].email}`,
+      `--tenant ${tenant.code} --actor ${UAT_USERS[0].email} --publish-catalogue` +
+      " (first onboarding only: adds the workbook's frameworks, rules and KPIs to the shared catalogue)",
   );
 };
 

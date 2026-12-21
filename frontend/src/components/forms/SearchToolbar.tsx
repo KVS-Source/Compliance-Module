@@ -6,7 +6,10 @@ interface SearchToolbarProps {
   placeholder: string;
   status?: string;
   onStatusChange?: (value: string) => void;
+  statusOptions?: readonly string[];
 }
+
+const DEFAULT_STATUS_OPTIONS = ["All Statuses", "ACTIVE", "DISABLED"] as const;
 
 export function SearchToolbar({
   value,
@@ -14,6 +17,7 @@ export function SearchToolbar({
   placeholder,
   status,
   onStatusChange,
+  statusOptions = DEFAULT_STATUS_OPTIONS,
 }: SearchToolbarProps) {
   return (
     <div className="filter-bar">
@@ -33,9 +37,11 @@ export function SearchToolbar({
           <SlidersHorizontal size={15} />
           <span className="sr-only">Filter by status</span>
           <select className="control" value={status} onChange={(event) => onStatusChange(event.target.value)}>
-            <option>All Statuses</option>
-            <option>ACTIVE</option>
-            <option>DISABLED</option>
+            {statusOptions.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
           </select>
         </label>
       ) : null}

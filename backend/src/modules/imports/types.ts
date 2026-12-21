@@ -38,15 +38,36 @@ export interface SheetValidation {
   readonly validCount: number;
   readonly errorCount: number;
   readonly derivedReason?: string;
+  /**
+   * Populated rows that were deliberately not read as records — appendix
+   * blocks below a blank row, formula-only template rows — each with the
+   * reason, so the report accounts for every populated row (F06).
+   */
+  readonly ignoredRows: readonly { rowNumber: number; reason: string }[];
 }
 
-export type RowOutcome = "CREATED" | "UPDATED" | "UNCHANGED" | "SKIPPED";
+/**
+ * STAGED: the row changes a record that is already approved, so the change was
+ * recorded for review instead of being applied (review finding F04).
+ */
+export type RowOutcome =
+  | "CREATED"
+  | "UPDATED"
+  | "UNCHANGED"
+  | "SKIPPED"
+  | "STAGED";
 
 export interface CommitResult {
   readonly rowNumber: number;
   readonly outcome: RowOutcome;
   readonly destinationTable: string;
   readonly destinationRecordId: string | null;
+  /**
+   * Why the row ended as it did, in words a reviewer can act on. Required in
+   * practice for SKIPPED and STAGED rows so nothing is dropped silently;
+   * stored on `import_batch_rows.outcome_note`.
+   */
+  readonly note?: string;
 }
 
 /** Shared caches so each sheet importer resolves references once per run. */
@@ -56,6 +77,13 @@ export interface ImportContext {
   /** The authenticated actor recorded as createdBy/updatedBy on imported rows. */
   readonly actorUserId: string;
   readonly batchId: string;
+  /**
+   * The actor holds `catalogue:publish`. Shared masters — frameworks, framework
+   * rules and KPI definitions — are platform data every Company reads, so only
+   * a catalogue steward's import may create or change them (review finding
+   * F02). Everyone else's import writes Company-owned records only.
+   */
+  readonly mayPublishCatalogue: boolean;
   /**
    * Resolves the varied framework spellings used across sheets. Populated by
    * the framework master importer before any dependent sheet runs.

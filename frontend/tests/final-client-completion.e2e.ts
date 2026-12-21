@@ -351,7 +351,7 @@ test("Data Import previews XLSX and surfaces CSV validation errors", async ({
     buffer: Buffer.from("Wrong,Headers\nA,B\n"),
   });
   await page.getByRole("button", { name: "Upload for preview" }).click();
-  await expect(page.locator(".form-error")).toContainText(/header/i);
+  await expect(page.getByTestId("import-error-alert")).toContainText(/header/i);
 });
 
 test("Data Import marks already-imported workbook duplicates", async ({

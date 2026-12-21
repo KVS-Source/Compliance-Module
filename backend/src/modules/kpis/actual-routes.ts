@@ -10,15 +10,19 @@ import {
   evidenceLinkListSchema,
   type EvidenceLinkListQuery,
 } from "../evidence/validators.js";
+import type { KpiActualRevisionService } from "./actual-revision-service.js";
 import type { KpiActualService } from "./actual-service.js";
 import {
   approveKpiActualSchema,
   createKpiActualSchema,
   kpiActualIdParamsSchema,
   kpiActualListSchema,
+  kpiActualRevisionListSchema,
+  proposeKpiActualRevisionSchema,
   rejectKpiActualSchema,
   resubmitKpiActualSchema,
   type KpiActualListQuery,
+  type KpiActualRevisionListQuery,
 } from "./actual-validators.js";
 
 const auditContext = (req: Request) => {
@@ -32,6 +36,7 @@ const auditContext = (req: Request) => {
 export const kpiActualRoutes = (
   service: KpiActualService,
   evidenceService: EvidenceService,
+  revisions: KpiActualRevisionService,
 ) => {
   const router = Router();
   // Reads use kpis:read, matching every other KPI read route. Seeing submitted
@@ -64,6 +69,41 @@ export const kpiActualRoutes = (
       );
       return ok(res, result.data, result.meta);
     }),
+  );
+  // Corrections to an approved actual (review finding F04). The history is
+  // readable to anyone who can read KPIs; proposing needs the submit
+  // permission and deciding happens on /kpi-actual-revisions.
+  router.get(
+    "/:id/revisions",
+    permit("kpis:read"),
+    validate(kpiActualIdParamsSchema, "params"),
+    asyncHandler(async (req: Request, res: Response) =>
+      ok(
+        res,
+        await revisions.listForActual(
+          req.auth!.tenantId,
+          String(req.params.id),
+        ),
+      ),
+    ),
+  );
+  router.post(
+    "/:id/revisions",
+    permit("kpi-actual:write"),
+    validate(kpiActualIdParamsSchema, "params"),
+    validate(proposeKpiActualRevisionSchema),
+    asyncHandler(async (req: Request, res: Response) =>
+      created(
+        res,
+        await revisions.propose(
+          req.auth!.tenantId,
+          String(req.params.id),
+          req.auth!.userId,
+          req.body,
+          auditContext(req),
+        ),
+      ),
+    ),
   );
   router.get(
     "/:id",
@@ -141,6 +181,76 @@ export const kpiActualRoutes = (
           String(req.params.id),
           req.auth!.userId,
           req.body.comments ?? null,
+          auditContext(req),
+        ),
+      ),
+    ),
+  );
+  return router;
+};
+
+/** Review queue and decisions for KPI actual corrections. */
+export const kpiActualRevisionRoutes = (revisions: KpiActualRevisionService) => {
+  const router = Router();
+  router.get(
+    "/",
+    permit("kpis:read"),
+    validate(kpiActualRevisionListSchema, "query"),
+    asyncHandler(async (req: Request, res: Response) => {
+      const result = await revisions.list(
+        req.auth!.tenantId,
+        req.query as unknown as KpiActualRevisionListQuery,
+      );
+      return ok(res, result.data, result.meta);
+    }),
+  );
+  router.post(
+    "/:id/approve",
+    permit("kpi-actual:approve"),
+    validate(kpiActualIdParamsSchema, "params"),
+    validate(approveKpiActualSchema),
+    asyncHandler(async (req: Request, res: Response) =>
+      ok(
+        res,
+        await revisions.approve(
+          req.auth!.tenantId,
+          String(req.params.id),
+          req.auth!.userId,
+          req.body.comments ?? null,
+          auditContext(req),
+        ),
+      ),
+    ),
+  );
+  router.post(
+    "/:id/reject",
+    permit("kpi-actual:approve"),
+    validate(kpiActualIdParamsSchema, "params"),
+    validate(rejectKpiActualSchema),
+    asyncHandler(async (req: Request, res: Response) =>
+      ok(
+        res,
+        await revisions.reject(
+          req.auth!.tenantId,
+          String(req.params.id),
+          req.auth!.userId,
+          req.body.reason,
+          auditContext(req),
+        ),
+      ),
+    ),
+  );
+  router.post(
+    "/:id/withdraw",
+    permit("kpi-actual:write"),
+    validate(kpiActualIdParamsSchema, "params"),
+    asyncHandler(async (req: Request, res: Response) =>
+      ok(
+        res,
+        await revisions.withdraw(
+          req.auth!.tenantId,
+          String(req.params.id),
+          req.auth!.userId,
           auditContext(req),
         ),
       ),

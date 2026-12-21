@@ -54,7 +54,8 @@ V2). Spec gaps: [gap register](../handover/gap-register.md).
   administrator-set password is the intentional recovery path (no email
   forgot-password);
 - **My Work** personal queue (permission-gated sections, overdue first);
-- frameworks and framework rules (read); register **column sort** and
+- frameworks and framework rules (read; per-Company activation and per-rule Control
+  coverage), the KPI detail page and the dashboard audit schedule; register **column sort** and
   **URL-synced filters** on major registers;
 - Policy, Control and Checkpoint registers with lifecycle, mappings, reviews
   and scoped audit/traceability;

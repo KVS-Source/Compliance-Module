@@ -13,8 +13,14 @@ import {
  * transaction and is safe to rerun.
  *
  *   npm run import:workbook:preview -- --file "<path>.xlsx"
- *   npm run import:workbook:commit  -- --file "<path>.xlsx" --tenant GENBIOCA --actor <email>
+ *   npm run import:workbook:commit  -- --file "<path>.xlsx" --tenant GENBIOCA --actor <email> [--publish-catalogue]
  *   npm run import:workbook:report  -- --tenant GENBIOCA [--batch <id>]
+ *
+ * Frameworks, framework rules and KPI definitions are a catalogue shared by
+ * every Company. A commit only writes the Company's own records and scope
+ * decisions unless `--publish-catalogue` is given, which an operator uses when
+ * onboarding a workbook that introduces catalogue entries (review finding
+ * F02). Without it, catalogue rows that differ are reported as skipped.
  */
 
 interface Options {
@@ -25,6 +31,7 @@ interface Options {
   readonly batch?: string;
   readonly json?: string;
   readonly idempotencyKey?: string;
+  readonly "publish-catalogue"?: string;
 }
 
 const parseOptions = (argv: readonly string[]): Options => {
@@ -125,17 +132,17 @@ const printReport = (report: PreviewReport | CommitReport) => {
     console.log(
       `Created ${commit.counts.created} · updated ${commit.counts.updated} · ` +
         `unchanged ${commit.counts.unchanged} · skipped ${commit.counts.skipped} · ` +
-        `invalid ${commit.counts.errors}`,
+        `staged for approval ${commit.counts.staged} · invalid ${commit.counts.errors}`,
     );
     if (commit.perSheetOutcomes.length > 0) {
       console.log("");
       console.log(
-        `${pad("SHEET", 30)}${pad("CREATED", 9)}${pad("UPDATED", 9)}${pad("UNCHANGED", 11)}${pad("SKIPPED", 9)}`,
+        `${pad("SHEET", 30)}${pad("CREATED", 9)}${pad("UPDATED", 9)}${pad("UNCHANGED", 11)}${pad("SKIPPED", 9)}${pad("STAGED", 8)}`,
       );
-      console.log("-".repeat(68));
+      console.log("-".repeat(76));
       for (const outcome of commit.perSheetOutcomes) {
         console.log(
-          `${pad(outcome.sheet, 30)}${pad(outcome.created, 9)}${pad(outcome.updated, 9)}${pad(outcome.unchanged, 11)}${pad(outcome.skipped, 9)}`,
+          `${pad(outcome.sheet, 30)}${pad(outcome.created, 9)}${pad(outcome.updated, 9)}${pad(outcome.unchanged, 11)}${pad(outcome.skipped, 9)}${pad(outcome.staged, 8)}`,
         );
       }
     }
@@ -152,6 +159,17 @@ const printReport = (report: PreviewReport | CommitReport) => {
     }
     if (report.issues.length > 50) {
       console.log(`  … ${report.issues.length - 50} more; use --json for all`);
+    }
+  }
+  const ignored = report.ignoredRows ?? [];
+  if (ignored.length > 0) {
+    console.log("");
+    console.log(`Populated rows not imported as records (${ignored.length}):`);
+    for (const row of ignored.slice(0, 50)) {
+      console.log(`  ${row.sheet} row ${row.rowNumber} · ${row.reason}`);
+    }
+    if (ignored.length > 50) {
+      console.log(`  … ${ignored.length - 50} more; use --json for all`);
     }
   }
   console.log("");
@@ -225,15 +243,24 @@ const main = async () => {
         tenant.id,
         requireOption(options.actor, "actor"),
       );
-      console.log(`Importing into company ${tenant.code} as ${actor.email}`);
+      const mayPublishCatalogue = options["publish-catalogue"] === "true";
+      console.log(
+        `Importing into company ${tenant.code} as ${actor.email}` +
+          (mayPublishCatalogue
+            ? " (publishing to the shared catalogue)"
+            : " (Company records only; shared catalogue unchanged)"),
+      );
       const report = await service.commit(
         tenant.id,
         actor.id,
         filename,
         buffer,
-        options.idempotencyKey
-          ? { idempotencyKey: options.idempotencyKey }
-          : {},
+        {
+          ...(options.idempotencyKey
+            ? { idempotencyKey: options.idempotencyKey }
+            : {}),
+          mayPublishCatalogue,
+        },
       );
       printReport(report);
       if (options.json) {

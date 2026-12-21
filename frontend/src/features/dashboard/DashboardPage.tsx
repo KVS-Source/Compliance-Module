@@ -35,6 +35,13 @@ import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useApiResource } from "../../hooks/useApiResource";
 import { dashboardApi } from "../../services/dashboardApi";
+import {
+  auditRecordRoute,
+  auditStateLabel,
+  auditStateTone,
+  auditTimingText,
+} from "../frameworks/auditSchedule";
+import { Badge } from "../../components/feedback/Badge";
 
 /** A card whose source section the API withheld prints `—`, never `0`. */
 const value = (count: number | null | undefined) =>
@@ -42,6 +49,23 @@ const value = (count: number | null | undefined) =>
 
 const note = (count: number | null | undefined, text: string) =>
   count === null || count === undefined ? "permission restricted" : text;
+
+/**
+ * Turns one CAPA aging band's API-supplied window into register query
+ * parameters. `lifecycle=open` matches the band, which counts only CAPAs that
+ * are neither closed nor cancelled.
+ */
+const capaAgingQuery = (filter: {
+  dueFrom?: string;
+  dueTo?: string;
+  noDueDate?: true;
+}) => {
+  const params = new URLSearchParams({ lifecycle: "open" });
+  if (filter.noDueDate) params.set("noDueDate", "true");
+  if (filter.dueFrom) params.set("dueFrom", filter.dueFrom);
+  if (filter.dueTo) params.set("dueTo", filter.dueTo);
+  return params.toString();
+};
 
 const titleCase = (text: string) =>
   text
@@ -72,6 +96,9 @@ export function DashboardPage() {
   const policyReview = analytics?.policiesDueForReview ?? null;
   const actionQueue = analytics?.actionQueue ?? [];
   const genrac = analytics?.genrac ?? null;
+  // `undefined` means the API predates the audit calendar, so the panel is not
+  // drawn at all; `null` means the viewer may not read registers.
+  const auditSchedule = analytics?.auditSchedule;
   const recentActivity = data?.recentActivity ?? null;
 
   const evidenceTotal =
@@ -309,6 +336,7 @@ export function DashboardPage() {
                 rows={(trend ?? []).map((row) => ({
                   label: row.period,
                   values: [row.measured, row.meetingTarget],
+                  to: `/kpi/analytics?period=${encodeURIComponent(row.period)}`,
                 }))}
               />
             </ChartSection>
@@ -338,6 +366,7 @@ export function DashboardPage() {
                     (evidenceStatus ?? []).find((row) => row.status === status)
                       ?.count ?? 0,
                   colour: STATUS_COLOURS[status] ?? "var(--grey-500)",
+                  to: `/evidence?lifecycleStatus=${encodeURIComponent(status)}`,
                 }))}
               />
             </ChartSection>
@@ -366,6 +395,8 @@ export function DashboardPage() {
                   value: row.compliancePercentage,
                   max: 100,
                   note: "No mapped Control",
+                  to: `/master/frameworks/${row.id}/rules`,
+                  linkLabel: `Open ${row.code} ${row.version} framework rules`,
                   colour:
                     row.compliancePercentage === null
                       ? undefined
@@ -395,9 +426,62 @@ export function DashboardPage() {
                 cells={heatMap?.cells ?? []}
                 maxLikelihood={heatMap?.maxLikelihood ?? 0}
                 maxImpact={heatMap?.maxImpact ?? 0}
+                cellTo={({ likelihood, impact }) =>
+                  `/compliance/risks?lifecycle=active&inherentLikelihood=${likelihood}&inherentImpact=${impact}`
+                }
               />
             </ChartSection>
           </div>
+
+          {auditSchedule !== undefined ? (
+            <ChartSection
+              title="Audit schedule"
+              source={
+                auditSchedule?.configured
+                  ? `${formatNumber(auditSchedule.counts.open)} open · ${formatNumber(auditSchedule.counts.overdue)} overdue · ${formatNumber(auditSchedule.counts.upcoming)} upcoming · ${formatNumber(auditSchedule.counts.closed)} closed. Overdue means the planned end date has passed without closure.`
+                  : undefined
+              }
+              testId="dashboard-audit-schedule"
+              restricted={auditSchedule === null}
+              isEmpty={
+                !auditSchedule?.configured || auditSchedule.items.length === 0
+              }
+              emptyLabel={
+                auditSchedule?.configured
+                  ? "No open audits."
+                  : "No audit schedule has been imported for this Company."
+              }
+              action={
+                auditSchedule ? (
+                  <Link
+                    className="btn btn-secondary"
+                    to={`/compliance/operational-registers/${auditSchedule.registerCode}`}
+                  >
+                    Audit Schedule
+                  </Link>
+                ) : undefined
+              }
+            >
+              <div className="chart-list">
+                {(auditSchedule?.items ?? []).map((audit) => (
+                  <ListRow
+                    key={audit.id}
+                    to={auditRecordRoute(auditSchedule!.registerCode, audit)}
+                    primary={`${audit.code} · ${audit.auditType ?? "Audit"} · ${audit.framework ?? "No framework"}`}
+                    secondary={`${audit.title} · ${audit.leadAuditor ?? "No lead auditor"} · ${formatDate(audit.plannedStart)} to ${formatDate(audit.plannedEnd)}`}
+                    trailing={
+                      <>
+                        <Badge tone={auditStateTone(audit.state)}>
+                          {auditStateLabel(audit.state)}
+                        </Badge>{" "}
+                        {auditTimingText(audit)}
+                      </>
+                    }
+                  />
+                ))}
+              </div>
+            </ChartSection>
+          ) : null}
 
           <div className="grid-2 dashboard-secondary-grid">
             <ChartSection
@@ -420,6 +504,14 @@ export function DashboardPage() {
                   label: row.label,
                   value: row.count,
                   max: capaAgingMax,
+                  // Only a populated band links; an empty one would open an
+                  // empty register and read as a fault.
+                  ...(row.count > 0 && row.filter
+                    ? {
+                        to: `/compliance/capa?${capaAgingQuery(row.filter)}`,
+                        linkLabel: `Open ${row.count} CAPA(s): ${row.label}`,
+                      }
+                    : {}),
                   colour: row.key.startsWith("OVERDUE")
                     ? "var(--red-600)"
                     : row.key === "DUE_SOON"

@@ -313,23 +313,33 @@ export class KpiManagementService {
     // Pre-validate references that do not depend on the locked row values
     // (owner/dept/etc.) using a best-effort read; final merge uses locked row.
     const preview = await this.getConfiguration(tenantId, id);
-    const references = {
-      kpiDefinitionId: body.kpiDefinitionId ?? preview.kpiDefinitionId,
-      ownerId: body.ownerId ?? preview.ownerId,
-      approverId:
-        body.approverId === undefined ? preview.approverId : body.approverId,
-      orgUnitId:
-        body.orgUnitId === undefined ? preview.orgUnitId : body.orgUnitId,
-      orgLocationId:
-        body.orgLocationId === undefined
-          ? preview.orgLocationId
-          : body.orgLocationId,
-      departmentId:
-        body.departmentId === undefined
-          ? preview.departmentId
-          : body.departmentId,
-    };
-    await this.assertConfigurationReferences(tenantId, references);
+    const changingReferences =
+      body.kpiDefinitionId !== undefined ||
+      body.ownerId !== undefined ||
+      body.approverId !== undefined ||
+      body.orgUnitId !== undefined ||
+      body.orgLocationId !== undefined ||
+      body.departmentId !== undefined;
+    const isDisableOnly = body.enabled === false && !changingReferences;
+    if (!isDisableOnly) {
+      const references = {
+        kpiDefinitionId: body.kpiDefinitionId ?? preview.kpiDefinitionId,
+        ownerId: body.ownerId ?? preview.ownerId,
+        approverId:
+          body.approverId === undefined ? preview.approverId : body.approverId,
+        orgUnitId:
+          body.orgUnitId === undefined ? preview.orgUnitId : body.orgUnitId,
+        orgLocationId:
+          body.orgLocationId === undefined
+            ? preview.orgLocationId
+            : body.orgLocationId,
+        departmentId:
+          body.departmentId === undefined
+            ? preview.departmentId
+            : body.departmentId,
+      };
+      await this.assertConfigurationReferences(tenantId, references);
+    }
 
     const updated = await this.repository.updateConfigurationLocked(
       tenantId,

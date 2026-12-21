@@ -55,7 +55,8 @@ npm run import:workbook:preview --prefix backend -- \
 
 npm run import:workbook:commit --prefix backend -- \
   --file "<external-workbook-path>" --tenant <company-code> \
-  --actor <approved-user-email> --json "<protected-commit-report>"
+  --actor <approved-user-email> --publish-catalogue \
+  --json "<protected-commit-report>"
 
 npm run import:workbook:commit --prefix backend -- \
   --file "<external-workbook-path>" --tenant <company-code> \
@@ -63,6 +64,14 @@ npm run import:workbook:commit --prefix backend -- \
 
 npm run import:workbook:report --prefix backend -- --tenant <company-code>
 ```
+
+`--publish-catalogue` is for the first onboarding commit only: it lets the
+workbook add its frameworks, framework rules and KPI definitions to the shared
+catalogue every Company reads. Without it a commit writes only the Company's own
+records and scope decisions, and catalogue rows that differ are reported as
+skipped (review finding F02). A re-import that changes an approved KPI target or
+actual stages the change for a second person's approval instead of replacing
+the approved value (review finding F04).
 
 Stop if preview/commit differs from the independently verified baseline: 91 KPI
 definitions, 10 Gaps, 10 CAPAs, nine register types, 106 register records, 771

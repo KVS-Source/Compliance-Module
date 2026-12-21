@@ -28,6 +28,13 @@ export interface SheetPlan {
   readonly headerRow: number;
   /** Headers that must exist for the sheet to be importable. */
   readonly requiredHeaders: readonly string[];
+  /**
+   * The column that identifies a record. Rows below a blank row are records
+   * only when this cell looks like the table's own codes, and a populated row
+   * without it is reported instead of skipped. Defaults to the register code
+   * column, else the first required header.
+   */
+  readonly keyHeader?: string;
   /** Why a `derived` sheet is not imported; shown in the report. */
   readonly derivedReason?: string;
   /** Register metadata for `register` sheets. */
@@ -55,6 +62,7 @@ export const SHEET_PLANS: readonly SheetPlan[] = [
     // the "B. ORGANISATION STRUCTURE" band rather than a single header row.
     headerRow: 29,
     requiredHeaders: ["business unit", "department function"],
+    keyHeader: "department function",
   },
   {
     key: "frameworks",
@@ -430,3 +438,7 @@ export const planForSheet = (sheetName: string) => {
 
 export const planForKey = (key: string) =>
   SHEET_PLANS.find((plan) => plan.key === key);
+
+/** The column that identifies a record on `plan`'s sheet; see `keyHeader`. */
+export const keyHeaderFor = (plan: SheetPlan) =>
+  plan.keyHeader ?? (plan.register?.codeHeader || plan.requiredHeaders[0] || "");

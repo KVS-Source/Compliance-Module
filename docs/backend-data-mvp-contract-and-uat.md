@@ -553,7 +553,7 @@ npm run prisma:generate
 npm run prisma:migrate
 NODE_ENV=development SAMPLE_SEED_PASSWORD='<runtime value>' npm run seed:uat:genbioca
 npm run import:workbook:preview -- --file "/secure-data/approved-workbook.xlsx"
-npm run import:workbook:commit -- --file "/secure-data/approved-workbook.xlsx" --tenant GENBIOCA --actor uat-admin@genbioca.test
+npm run import:workbook:commit -- --file "/secure-data/approved-workbook.xlsx" --tenant GENBIOCA --actor uat-admin@genbioca.test --publish-catalogue
 npm run import:workbook:report -- --tenant GENBIOCA
 ```
 

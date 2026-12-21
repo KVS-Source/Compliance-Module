@@ -204,6 +204,7 @@ export function UsersPage() {
         onChange={setDraftSearch}
         placeholder="Search users, roles or departments…"
         status={status}
+        statusOptions={["All Statuses", "ACTIVE", "DISABLED", "INVITED", "LOCKED"]}
         onStatusChange={(value) =>
           updateParams({
             status: value === "All Statuses" ? "" : value,

@@ -33,6 +33,13 @@ export const riskListSchema = paginationSchema.extend({
   kpiRiskClass: z.enum(["MAJOR", "MINOR"]).optional(),
   generalLevel: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).optional(),
   ownerId: z.string().uuid().optional(),
+  /**
+   * Inherent likelihood and impact, so one cell of the dashboard heat map can
+   * open exactly the risks it counted. Bounded 1–5 to match the assessment
+   * scale; a value outside it is rejected rather than silently widened.
+   */
+  inherentLikelihood: z.coerce.number().int().min(1).max(5).optional(),
+  inherentImpact: z.coerce.number().int().min(1).max(5).optional(),
   q: z
     .string()
     .optional()

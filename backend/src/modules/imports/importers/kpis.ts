@@ -1,10 +1,7 @@
 import { Prisma, type KpiDirection, type KpiFrequency } from "@prisma/client";
+import { stageKpiActualRevision } from "../../kpis/actual-revision-service.js";
+import { reconcileKpiActualRisk } from "../../kpis/kpi-risk-sync.js";
 import { KpiPerformanceService } from "../../kpis/performance-service.js";
-import {
-  AUTOMATIC_KPI_RISK_FACTORS,
-  formatRiskCode,
-  generalLevelForScore,
-} from "../../risks/service.js";
 import {
   FieldParseError,
   mapEnum,
@@ -94,14 +91,32 @@ export const periodWindow = (period: string) => {
   return undefined;
 };
 
+type TargetUpsertResult =
+  | {
+      /** The approved target actuals for this period are measured against. */
+      readonly approvedId: string;
+      readonly outcome: "CREATED" | "UNCHANGED" | "STAGED";
+      readonly note?: string;
+    }
+  | {
+      /** No approved target exists yet; an open draft was written instead. */
+      readonly approvedId: null;
+      readonly outcome: "UPDATED" | "UNCHANGED";
+      readonly note: string;
+    };
+
 /**
- * Creates or revises the approved target for one KPI period.
+ * Loads the target for one KPI period, creating it on first load.
  *
- * An approved target is immutable — the `kpi_targets_approved_immutable`
- * trigger freezes every column except `superseded_by_id`. A revised workbook
- * that changes a target value therefore supersedes the existing row with a new
- * version rather than editing it, which is also what the management API does.
- * An unchanged value writes nothing at all, so a rerun is a no-op.
+ * The first time a period arrives its target is the client's already-agreed
+ * number, so it is recorded APPROVED on the basis of an EXTERNAL_ATTESTATION —
+ * no platform user approved it, and `approvedById` stays null to say so.
+ *
+ * An approved target is never replaced by a later workbook (review finding
+ * F04). A different value is staged as the next version, PENDING_APPROVAL and
+ * submitted by the import actor, while the approved version stays in force.
+ * Approving that version through the KPI target workflow retires the old one.
+ * Repeating the import with the same value writes nothing.
  */
 const upsertApprovedTarget = async (
   context: ImportContext,
@@ -112,72 +127,166 @@ const upsertApprovedTarget = async (
     targetValue: number | string;
     window: { start: Date; end: Date };
   },
-) => {
+): Promise<TargetUpsertResult> => {
   const value = new Prisma.Decimal(input.targetValue);
-  const current = await context.tx.kpiTarget.findFirst({
+  const cacheKey = `${input.kpiCode}|${input.period}`;
+  const scope = {
+    tenantId: context.tenantId,
+    kpiConfigurationId: input.configurationId,
+    period: input.period,
+    deletedAt: null,
+    supersededById: null,
+  };
+  const approved = await context.tx.kpiTarget.findFirst({
+    where: { ...scope, approvalStatus: "APPROVED" },
+    orderBy: { version: "desc" },
+    select: { id: true, version: true, targetValue: true },
+  });
+  const open = await context.tx.kpiTarget.findFirst({
     where: {
-      tenantId: context.tenantId,
-      kpiConfigurationId: input.configurationId,
-      period: input.period,
-      deletedAt: null,
-      supersededById: null,
+      ...scope,
+      approvalStatus: { in: ["DRAFT", "PENDING_APPROVAL"] },
+      ...(approved ? { version: { gt: approved.version } } : {}),
     },
     orderBy: { version: "desc" },
-    select: {
-      id: true,
-      version: true,
-      targetValue: true,
-      approvalStatus: true,
-    },
+    select: { id: true, version: true, targetValue: true },
   });
 
-  if (current && current.targetValue.equals(value)) {
-    context.kpiTargets.set(`${input.kpiCode}|${input.period}`, current.id);
-    return { id: current.id, changed: false };
-  }
-
-  if (current && current.approvalStatus !== "APPROVED") {
-    const updated = await context.tx.kpiTarget.update({
-      where: { id: current.id },
-      data: { targetValue: value, updatedById: context.actorUserId },
-      select: { id: true },
+  if (approved) {
+    context.kpiTargets.set(cacheKey, approved.id);
+    if (approved.targetValue.equals(value)) {
+      return {
+        approvedId: approved.id,
+        outcome: "UNCHANGED",
+        ...(open
+          ? {
+              note: `Matches the approved target; version ${open.version} still awaits a decision.`,
+            }
+          : {}),
+      };
+    }
+    if (open) {
+      if (open.targetValue.equals(value)) {
+        return {
+          approvedId: approved.id,
+          outcome: "UNCHANGED",
+          note:
+            `Target ${value.toString()} already awaits approval as version ${open.version}; ` +
+            `approved target ${approved.targetValue.toString()} stays in force.`,
+        };
+      }
+      await context.tx.kpiTarget.update({
+        where: { id: open.id },
+        data: { targetValue: value, updatedById: context.actorUserId },
+      });
+      return {
+        approvedId: approved.id,
+        outcome: "STAGED",
+        note:
+          `Pending target version ${open.version} now proposes ${value.toString()}; ` +
+          `approved target ${approved.targetValue.toString()} stays in force until it is approved.`,
+      };
+    }
+    const latest = await context.tx.kpiTarget.aggregate({
+      where: {
+        tenantId: context.tenantId,
+        kpiConfigurationId: input.configurationId,
+        period: input.period,
+      },
+      _max: { version: true },
     });
-    context.kpiTargets.set(`${input.kpiCode}|${input.period}`, updated.id);
-    return { id: updated.id, changed: true };
+    const version = (latest._max.version ?? approved.version) + 1;
+    const submittedAt = new Date();
+    const staged = await context.tx.kpiTarget.create({
+      data: {
+        tenantId: context.tenantId,
+        kpiConfigurationId: input.configurationId,
+        code: `TGT-${input.kpiCode}-${input.period.replace(/\s+/g, "")}-V${version}`,
+        period: input.period,
+        periodStart: input.window.start,
+        periodEnd: input.window.end,
+        targetValue: value,
+        version,
+        approvalStatus: "PENDING_APPROVAL",
+        submittedById: context.actorUserId,
+        submittedAt,
+        effectiveFrom: input.window.start,
+        createdById: context.actorUserId,
+        updatedById: context.actorUserId,
+      },
+      select: { id: true, code: true },
+    });
+    await context.tx.auditEvent.create({
+      data: {
+        tenantId: context.tenantId,
+        userId: context.actorUserId,
+        action: "KPI_TARGET_SUBMITTED",
+        entityType: "KPI_TARGET",
+        entityId: staged.id,
+        metadata: {
+          code: staged.code,
+          version,
+          source: "WORKBOOK_IMPORT",
+          importBatchId: context.batchId,
+          approvedTargetId: approved.id,
+          approvedTargetValue: approved.targetValue.toString(),
+          proposedTargetValue: value.toString(),
+        },
+      },
+    });
+    return {
+      approvedId: approved.id,
+      outcome: "STAGED",
+      note:
+        `Approved target ${approved.targetValue.toString()} kept; ` +
+        `${value.toString()} staged as version ${version} awaiting approval.`,
+    };
   }
 
-  const version = current ? current.version + 1 : 1;
+  if (open) {
+    // Nothing is approved yet, so the open draft simply takes the workbook's
+    // number. It is not cached: an actual is only ever measured against an
+    // approved target.
+    if (open.targetValue.equals(value)) {
+      return {
+        approvedId: null,
+        outcome: "UNCHANGED",
+        note: `Target version ${open.version} is not approved yet.`,
+      };
+    }
+    await context.tx.kpiTarget.update({
+      where: { id: open.id },
+      data: { targetValue: value, updatedById: context.actorUserId },
+    });
+    return {
+      approvedId: null,
+      outcome: "UPDATED",
+      note: `Target version ${open.version} is not approved yet; its proposed value was updated.`,
+    };
+  }
+
   const created = await context.tx.kpiTarget.create({
     data: {
       tenantId: context.tenantId,
       kpiConfigurationId: input.configurationId,
-      code: `TGT-${input.kpiCode}-${input.period.replace(/\s+/g, "")}-V${version}`,
+      code: `TGT-${input.kpiCode}-${input.period.replace(/\s+/g, "")}-V1`,
       period: input.period,
       periodStart: input.window.start,
       periodEnd: input.window.end,
       targetValue: value,
-      version,
-      // An imported target is the client's already-agreed number, so it
-      // arrives approved rather than re-entering this platform's approval
-      // workflow. `approvedById` stays null because no platform user approved
-      // it; the import batch and its audit event record who loaded it.
+      version: 1,
       approvalStatus: "APPROVED",
       approvedById: null,
       approvedAt: new Date(),
+      approvalBasis: "EXTERNAL_ATTESTATION",
       effectiveFrom: input.window.start,
       createdById: context.actorUserId,
       updatedById: context.actorUserId,
     },
     select: { id: true },
   });
-  if (current) {
-    await context.tx.kpiTarget.update({
-      where: { id: current.id },
-      data: { supersededById: created.id, updatedById: context.actorUserId },
-    });
-  }
-  context.kpiTargets.set(`${input.kpiCode}|${input.period}`, created.id);
-  return { id: created.id, changed: true };
+  context.kpiTargets.set(cacheKey, created.id);
+  return { approvedId: created.id, outcome: "CREATED" };
 };
 
 /** `14_KPI_Master` — the global KPI definition catalogue. */
@@ -245,35 +354,71 @@ export const kpiDefinitionImporter: SheetImporter = {
         defaultDataSource: string | null;
         ownerSuggestion: string | null;
       };
+      const fields = {
+        name: payload.name,
+        unit: payload.unit,
+        direction: payload.direction,
+        frequency: payload.frequency,
+        description: payload.description,
+        frameworkMapping: payload.frameworkMapping,
+        defaultDataSource: payload.defaultDataSource,
+        ownerSuggestion: payload.ownerSuggestion,
+      };
       const existing = await context.tx.kpiDefinition.findUnique({
         where: { code: payload.code },
-        select: { id: true },
-      });
-      const definition = await context.tx.kpiDefinition.upsert({
-        where: { code: payload.code },
-        update: {
-          name: payload.name,
-          unit: payload.unit,
-          direction: payload.direction,
-          frequency: payload.frequency,
-          description: payload.description,
-          frameworkMapping: payload.frameworkMapping,
-          defaultDataSource: payload.defaultDataSource,
-          ownerSuggestion: payload.ownerSuggestion,
+        select: {
+          id: true,
+          name: true,
+          unit: true,
+          direction: true,
+          frequency: true,
+          description: true,
+          frameworkMapping: true,
+          defaultDataSource: true,
+          ownerSuggestion: true,
         },
-        create: {
-          code: payload.code,
-          name: payload.name,
-          unit: payload.unit,
-          direction: payload.direction,
-          frequency: payload.frequency,
-          description: payload.description,
-          frameworkMapping: payload.frameworkMapping,
-          defaultDataSource: payload.defaultDataSource,
-          ownerSuggestion: payload.ownerSuggestion,
-        },
-        select: { id: true },
       });
+      const sameAsCatalogue =
+        existing !== null &&
+        (Object.keys(fields) as (keyof typeof fields)[]).every(
+          (field) => existing[field] === fields[field],
+        );
+      if (existing && sameAsCatalogue) {
+        context.kpiDefinitions.set(payload.code, existing.id);
+        results.push({
+          rowNumber: row.rowNumber,
+          outcome: "UNCHANGED",
+          destinationTable: "kpi_definitions",
+          destinationRecordId: existing.id,
+        });
+        continue;
+      }
+      // KPI definitions are the shared catalogue every Company configures
+      // from. A Company workbook may configure an existing KPI but never
+      // redefines or adds one (review finding F02).
+      if (!context.mayPublishCatalogue) {
+        if (existing) context.kpiDefinitions.set(payload.code, existing.id);
+        results.push({
+          rowNumber: row.rowNumber,
+          outcome: "SKIPPED",
+          destinationTable: "kpi_definitions",
+          destinationRecordId: existing?.id ?? null,
+          note: existing
+            ? `KPI ${payload.code} differs from the shared catalogue; the catalogue was not changed. Ask a catalogue steward to publish the revision.`
+            : `KPI ${payload.code} is not in the shared catalogue; only a catalogue steward can add it.`,
+        });
+        continue;
+      }
+      const definition = existing
+        ? await context.tx.kpiDefinition.update({
+            where: { id: existing.id },
+            data: fields,
+            select: { id: true },
+          })
+        : await context.tx.kpiDefinition.create({
+            data: { ...fields, code: payload.code },
+            select: { id: true },
+          });
       context.kpiDefinitions.set(payload.code, definition.id);
       results.push({
         rowNumber: row.rowNumber,
@@ -368,6 +513,7 @@ export const kpiConfigurationImporter: SheetImporter = {
           outcome: "SKIPPED",
           destinationTable: "kpi_configurations",
           destinationRecordId: null,
+          note: `KPI ${payload.code} is not in the KPI catalogue.`,
         });
         continue;
       }
@@ -420,10 +566,11 @@ export const kpiConfigurationImporter: SheetImporter = {
           });
       context.kpiConfigurations.set(payload.code, configuration.id);
 
+      let target: TargetUpsertResult | undefined;
       if (payload.enabled && payload.targetValue !== null && payload.period) {
         const window = periodWindow(payload.period);
         if (window) {
-          await upsertApprovedTarget(context, {
+          target = await upsertApprovedTarget(context, {
             kpiCode: payload.code,
             configurationId: configuration.id,
             period: payload.period,
@@ -439,11 +586,19 @@ export const kpiConfigurationImporter: SheetImporter = {
         });
       }
 
+      // A staged target is the row's significant outcome: the configuration
+      // fields were applied, but the agreed number awaits a reviewer.
       results.push({
         rowNumber: row.rowNumber,
-        outcome: existing ? "UPDATED" : "CREATED",
+        outcome:
+          target?.outcome === "STAGED"
+            ? "STAGED"
+            : existing
+              ? "UPDATED"
+              : "CREATED",
         destinationTable: "kpi_configurations",
         destinationRecordId: configuration.id,
+        ...(target?.note ? { note: target.note } : {}),
       });
     }
     return results;
@@ -468,14 +623,24 @@ const resolveTargetForPeriod = async (
   kpiCode: string,
   configurationId: string,
   period: string,
-) => {
+): Promise<{ id: string } | { id: null; note: string }> => {
   const cached = context.kpiTargets.get(`${kpiCode}|${period}`);
-  if (cached) return cached;
+  if (cached) return { id: cached };
 
   const base = context.kpiBaseTargets.get(kpiCode);
-  if (!base) return undefined;
+  if (!base) {
+    return {
+      id: null,
+      note: `No approved target is configured for KPI ${kpiCode}.`,
+    };
+  }
   const window = periodWindow(period);
-  if (!window) return undefined;
+  if (!window) {
+    return {
+      id: null,
+      note: `Period "${period}" has no derivable window, so no target applies.`,
+    };
+  }
 
   const target = await upsertApprovedTarget(context, {
     kpiCode,
@@ -484,101 +649,8 @@ const resolveTargetForPeriod = async (
     targetValue: base.value,
     window,
   });
-  return target.id;
-};
-
-/**
- * Applies the platform's KPI risk rule to an imported actual.
- *
- * A met target shows No Risk and writes no risk record. A miss that evaluates
- * AMBER or RED creates exactly one linked risk, classified only as Minor or
- * Major — the enterprise `generalLevel` scale stays a separate field. Because
- * the importer is rerunnable, an existing active risk for the same actual is
- * updated in place and a risk whose KPI now meets its target is closed, so
- * reprocessing a period never accumulates duplicates. The
- * `risks_one_active_per_kpi_actual` partial unique index is the backstop.
- */
-const synchroniseKpiRisk = async (
-  context: ImportContext,
-  input: {
-    actualId: string;
-    configurationId: string;
-    targetId: string;
-    period: string;
-    kpiCode: string;
-    kpiName: string;
-    targetValue: string;
-    actualValue: string;
-    variance: string;
-    ragStatus: "GREEN" | "AMBER" | "RED" | null;
-    riskClass: "MINOR" | "MAJOR" | null;
-  },
-) => {
-  const active = await context.tx.risk.findFirst({
-    where: {
-      tenantId: context.tenantId,
-      kpiActualId: input.actualId,
-      deletedAt: null,
-      status: { notIn: ["CLOSED", "ARCHIVED"] },
-    },
-    select: { id: true },
-  });
-
-  if (!input.riskClass || !input.ragStatus || input.ragStatus === "GREEN") {
-    if (active) {
-      await context.tx.risk.update({
-        where: { id: active.id },
-        data: {
-          status: "CLOSED",
-          closedAt: new Date(),
-          closureReason:
-            "KPI now meets its target after a workbook import; no risk remains.",
-          updatedById: context.actorUserId,
-        },
-      });
-    }
-    return;
-  }
-
-  const factors = AUTOMATIC_KPI_RISK_FACTORS[input.riskClass];
-  const inherentScore = factors.likelihood * factors.impact;
-  const shared = {
-    title: `KPI target missed: ${input.kpiCode} ${input.kpiName} (${input.period})`,
-    description:
-      "Raised from a workbook import. " +
-      `Target snapshot: ${input.targetValue}; ` +
-      `actual value: ${input.actualValue}; ` +
-      `variance: ${input.variance}; RAG: ${input.ragStatus}.`,
-    inherentLikelihood: factors.likelihood,
-    inherentImpact: factors.impact,
-    inherentScore,
-    kpiRiskClass: input.riskClass,
-    generalLevel: generalLevelForScore(inherentScore),
-    updatedById: context.actorUserId,
-  };
-
-  if (active) {
-    await context.tx.risk.update({ where: { id: active.id }, data: shared });
-    return;
-  }
-
-  const tenant = await context.tx.tenant.update({
-    where: { id: context.tenantId },
-    data: { nextRiskNumber: { increment: 1 } },
-    select: { nextRiskNumber: true },
-  });
-  await context.tx.risk.create({
-    data: {
-      ...shared,
-      tenantId: context.tenantId,
-      code: formatRiskCode(tenant.nextRiskNumber - 1),
-      kpiActualId: input.actualId,
-      kpiConfigurationId: input.configurationId,
-      kpiTargetId: input.targetId,
-      status: "OPEN",
-      createdById: context.actorUserId,
-    },
-  });
+  if (target.approvedId !== null) return { id: target.approvedId };
+  return { id: null, note: target.note };
 };
 
 /**
@@ -632,9 +704,16 @@ export const kpiActualImporter: SheetImporter = {
     return flagDuplicateKeys(rows, "KPI Code and Period");
   },
 
-  async commit(rows, context): Promise<CommitResult[]> {
+  async commit(rows, context, plan): Promise<CommitResult[]> {
     const performance = new KpiPerformanceService();
     const results: CommitResult[] = [];
+    const skipped = (rowNumber: number, note: string): CommitResult => ({
+      rowNumber,
+      outcome: "SKIPPED",
+      destinationTable: "kpi_actuals",
+      destinationRecordId: null,
+      note,
+    });
     for (const row of rows) {
       const payload = row.payload as {
         code: string;
@@ -644,32 +723,28 @@ export const kpiActualImporter: SheetImporter = {
       };
       const configurationId = context.kpiConfigurations.get(payload.code);
       if (!configurationId) {
-        results.push({
-          rowNumber: row.rowNumber,
-          outcome: "SKIPPED",
-          destinationTable: "kpi_actuals",
-          destinationRecordId: null,
-        });
+        results.push(
+          skipped(
+            row.rowNumber,
+            `KPI ${payload.code} is not configured for this Company.`,
+          ),
+        );
         continue;
       }
-      const targetId = await resolveTargetForPeriod(
+      const resolved = await resolveTargetForPeriod(
         context,
         payload.code,
         configurationId,
         payload.period,
       );
-      if (!targetId) {
-        // An actual with no target for its period has no baseline to compare
-        // against. It is skipped and reported rather than measured against an
-        // invented number.
-        results.push({
-          rowNumber: row.rowNumber,
-          outcome: "SKIPPED",
-          destinationTable: "kpi_actuals",
-          destinationRecordId: null,
-        });
+      if (resolved.id === null) {
+        // An actual with no approved target for its period has no baseline
+        // to compare against. It is skipped and reported rather than measured
+        // against an invented or unapproved number.
+        results.push(skipped(row.rowNumber, resolved.note));
         continue;
       }
+      const targetId = resolved.id;
       const target = await context.tx.kpiTarget.findUnique({
         where: { id: targetId },
         select: {
@@ -695,11 +770,50 @@ export const kpiActualImporter: SheetImporter = {
         },
       });
       if (!target || !configuration) {
+        results.push(
+          skipped(row.rowNumber, "The KPI target or configuration is missing."),
+        );
+        continue;
+      }
+      const actualValue = new Prisma.Decimal(payload.actualValue);
+
+      const existing = await context.tx.kpiActual.findFirst({
+        where: {
+          tenantId: context.tenantId,
+          kpiConfigurationId: configurationId,
+          period: payload.period,
+          deletedAt: null,
+        },
+        select: {
+          id: true,
+          approvalStatus: true,
+          actualValue: true,
+          kpiTargetId: true,
+          comments: true,
+        },
+      });
+
+      // An approved actual is the published result. A different value is
+      // staged for review and nothing about the actual or its risk changes
+      // until a second person approves it (review finding F04).
+      if (existing?.approvalStatus === "APPROVED") {
+        const staged = await stageKpiActualRevision(context.tx, {
+          tenantId: context.tenantId,
+          actorUserId: context.actorUserId,
+          actualId: existing.id,
+          source: "IMPORT",
+          importBatchId: context.batchId,
+          reason: `Workbook import: ${plan.sheetName} row ${row.rowNumber}.`,
+          proposedActualValue: actualValue,
+          proposedComments: payload.comments,
+          proposedTargetId: targetId,
+        });
         results.push({
           rowNumber: row.rowNumber,
-          outcome: "SKIPPED",
+          outcome: staged.outcome,
           destinationTable: "kpi_actuals",
-          destinationRecordId: null,
+          destinationRecordId: existing.id,
+          note: staged.note,
         });
         continue;
       }
@@ -709,7 +823,7 @@ export const kpiActualImporter: SheetImporter = {
       const evaluation = performance.calculate({
         direction: configuration.definition.direction,
         targetValue: target.targetValue,
-        actualValue: new Prisma.Decimal(payload.actualValue),
+        actualValue,
         minValue: target.minValue,
         maxValue: target.maxValue,
         amberThresholdPct:
@@ -720,22 +834,25 @@ export const kpiActualImporter: SheetImporter = {
           configuration.tenant.defaultRedThresholdPct,
       });
 
-      const existing = await context.tx.kpiActual.findFirst({
-        where: {
-          tenantId: context.tenantId,
-          kpiConfigurationId: configurationId,
-          period: payload.period,
-          deletedAt: null,
-        },
-        select: { id: true },
-      });
+      if (
+        existing &&
+        existing.actualValue.equals(actualValue) &&
+        existing.kpiTargetId === targetId &&
+        (existing.comments ?? null) === (payload.comments ?? null)
+      ) {
+        results.push({
+          rowNumber: row.rowNumber,
+          outcome: "UNCHANGED",
+          destinationTable: "kpi_actuals",
+          destinationRecordId: existing.id,
+        });
+        continue;
+      }
+
       const shared = {
-        // A revised workbook supersedes the target, so an existing actual is
-        // re-pointed at the current version rather than left measuring against
-        // a snapshot the register no longer shows.
         kpiTargetId: targetId,
         targetValueSnapshot: target.targetValue,
-        actualValue: new Prisma.Decimal(payload.actualValue),
+        actualValue,
         variance: evaluation.variance,
         variancePercentage: evaluation.variancePercentage,
         ragStatus: evaluation.ragStatus,
@@ -743,6 +860,8 @@ export const kpiActualImporter: SheetImporter = {
         comments: payload.comments,
         updatedById: context.actorUserId,
       };
+      // A not-yet-approved actual is still a working value, so the workbook
+      // updates it in place and its status is left for its reviewer.
       const actual = existing
         ? await context.tx.kpiActual.update({
             where: { id: existing.id },
@@ -755,26 +874,27 @@ export const kpiActualImporter: SheetImporter = {
               tenantId: context.tenantId,
               code: `ACT-${payload.code}-${payload.period.replace(/\s+/g, "")}`,
               kpiConfigurationId: configurationId,
-              kpiTargetId: targetId,
               period: payload.period,
               periodStart: target.periodStart,
               periodEnd: target.periodEnd,
               approvalStatus: "APPROVED",
               submittedById: context.actorUserId,
               submittedAt: new Date(),
-              // `kpi_actuals_no_self_approval` forbids the submitter from also
-              // being the approver, and rightly so: the import actor did not
-              // review this value. It was approved in the client's own process
-              // before export, so the row is APPROVED with no platform
-              // approver attached.
+              // The value was approved in the client's own process before
+              // export. No platform user reviewed it, so approvedById stays
+              // null (`kpi_actuals_no_self_approval` would refuse the import
+              // actor anyway) and the basis says exactly that.
               approvedById: null,
               approvedAt: new Date(),
+              approvalBasis: "EXTERNAL_ATTESTATION",
               createdById: context.actorUserId,
             },
             select: { id: true },
           });
 
-      await synchroniseKpiRisk(context, {
+      await reconcileKpiActualRisk(context.tx, {
+        tenantId: context.tenantId,
+        actorUserId: context.actorUserId,
         actualId: actual.id,
         configurationId,
         targetId,
@@ -782,10 +902,11 @@ export const kpiActualImporter: SheetImporter = {
         kpiCode: configuration.definition.code,
         kpiName: configuration.definition.name,
         targetValue: target.targetValue.toString(),
-        actualValue: payload.actualValue.toString(),
+        actualValue: actualValue.toString(),
         variance: evaluation.variance.toString(),
         ragStatus: evaluation.ragStatus,
         riskClass: evaluation.recommendedRiskClass,
+        origin: "WORKBOOK_IMPORT",
       });
 
       results.push({

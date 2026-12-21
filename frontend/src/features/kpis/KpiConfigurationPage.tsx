@@ -9,11 +9,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ErrorState, LoadingState } from "../../components/feedback/AsyncState";
 import { Badge } from "../../components/feedback/Badge";
 import { Modal } from "../../components/feedback/Modal";
 import { PageHeader } from "../../components/feedback/PageHeader";
+import { ToggleSwitch } from "../../components/forms/ToggleSwitch";
 import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
@@ -59,6 +60,13 @@ export function KpiConfigurationPage({
   const [deleting, setDeleting] = useState<KpiConfiguration | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  // Ids whose enable/disable request is in flight, so only that row's switch
+  // is held while it saves and the rest of the register stays usable.
+  const [toggling, setToggling] = useState<Record<string, boolean>>({});
+  const [enabledOverrides, setEnabledOverrides] = useState<
+    Record<string, boolean>
+  >({});
+  const [toggleError, setToggleError] = useState<string | null>(null);
 
   // A Company switch must clear filters, paging and any open detail at once.
   useEffect(() => {
@@ -70,6 +78,8 @@ export function KpiConfigurationPage({
     setCreating(false);
     setDeleting(null);
     setDeleteError(null);
+    setEnabledOverrides({});
+    setToggleError(null);
   }, [contextVersion, user?.activeCompany.id]);
 
   const resource = useApiResource(
@@ -98,18 +108,32 @@ export function KpiConfigurationPage({
   );
 
   useEffect(() => {
-    if (!resource.loading) setRefreshing(false);
+    if (!resource.loading) {
+      setRefreshing(false);
+      setEnabledOverrides({});
+    }
   }, [resource.loading]);
 
   const refresh = () => {
     setRefreshing(true);
+    setToggleError(null);
     setListVersion((value) => value + 1);
   };
 
-  const rows = resource.data?.data ?? [];
+  const baseRows = resource.data?.data ?? [];
+  const effectiveRows = baseRows.map((item) =>
+    enabledOverrides[item.id] === undefined
+      ? item
+      : { ...item, enabled: enabledOverrides[item.id]! },
+  );
+  const rows =
+    enabled === ""
+      ? effectiveRows
+      : effectiveRows.filter((item) => String(item.enabled) === enabled);
+  const removedByFilter = effectiveRows.length - rows.length;
   const meta = resource.data?.meta;
-  const total = meta?.total ?? 0;
-  const totalPages = meta?.totalPages ?? 1;
+  const total = Math.max(0, (meta?.total ?? 0) - removedByFilter);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const hasFilters = Boolean(definitionId) || Boolean(status) || enabled !== "";
 
   const onSaved = (configuration: KpiConfiguration, created: boolean) => {
@@ -121,6 +145,48 @@ export function KpiConfigurationPage({
       created ? "KPI configuration created" : "KPI configuration updated",
       `${configuration.kpi.code} · ${scopeSummary(configuration)}`,
     );
+  };
+
+  /**
+   * Enable or disable one KPI for this Company without opening the full edit
+   * form. Sends only `{ enabled }`; the update schema is partial, so every other
+   * field on the configuration is left exactly as it was.
+   */
+  const toggleEnabled = async (
+    configuration: KpiConfiguration,
+    next: boolean,
+  ) => {
+    setToggling((current) => ({ ...current, [configuration.id]: true }));
+    setToggleError(null);
+    try {
+      const saved = await kpiApi.updateConfiguration(configuration.id, {
+        enabled: next,
+      });
+      setEnabledOverrides((current) => ({
+        ...current,
+        [configuration.id]: saved.enabled,
+      }));
+      showToast(
+        "success",
+        saved.enabled ? "KPI enabled" : "KPI disabled",
+        saved.enabled
+          ? `${configuration.kpi.code} will accept new actuals again.`
+          : `${configuration.kpi.code} is switched off for this Company. Its targets and recorded actuals are kept.`,
+      );
+    } catch (error) {
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : `${configuration.kpi.code} was not changed. Try again.`;
+      setToggleError(message);
+      showToast("error", "KPI could not be updated", message);
+    } finally {
+      setToggling((current) => {
+        const nextState = { ...current };
+        delete nextState[configuration.id];
+        return nextState;
+      });
+    }
   };
 
   const onDelete = async () => {
@@ -248,6 +314,16 @@ export function KpiConfigurationPage({
         </label>
       </form>
 
+      {toggleError ? (
+        <div
+          className="banner warning"
+          role="alert"
+          data-testid="kpi-config-toggle-error"
+        >
+          {toggleError}
+        </div>
+      ) : null}
+
       {resource.loading ? (
         <div
           data-testid={
@@ -315,7 +391,13 @@ export function KpiConfigurationPage({
                     <tr key={configuration.id}>
                       <td>
                         <div className="cell-title">
-                          <strong>{configuration.kpi.name}</strong>
+                          <Link
+                            className="link-text"
+                            to={`/kpi/definitions/${configuration.kpi.id}`}
+                            aria-label={`Open KPI ${configuration.kpi.code} ${configuration.kpi.name}`}
+                          >
+                            <strong>{configuration.kpi.name}</strong>
+                          </Link>
                           <small className="mono">
                             {configuration.kpi.code}
                           </small>
@@ -345,9 +427,24 @@ export function KpiConfigurationPage({
                         </small>
                       </td>
                       <td>
-                        <Badge tone={configuration.enabled ? "blue" : "grey"}>
-                          {configuration.enabled ? "Enabled" : "Disabled"}
-                        </Badge>
+                        {canWrite && !selectingTargets ? (
+                          <ToggleSwitch
+                            checked={configuration.enabled}
+                            busy={Boolean(toggling[configuration.id])}
+                            onChange={(next) =>
+                              void toggleEnabled(configuration, next)
+                            }
+                            label={`${configuration.enabled ? "Disable" : "Enable"} ${configuration.kpi.code}`}
+                            onLabel="Enabled"
+                            offLabel="Disabled"
+                          />
+                        ) : (
+                          <Badge
+                            tone={configuration.enabled ? "blue" : "grey"}
+                          >
+                            {configuration.enabled ? "Enabled" : "Disabled"}
+                          </Badge>
+                        )}
                         <div>
                           <small>
                             {configuration.status}
@@ -427,12 +524,33 @@ export function KpiConfigurationPage({
               <article className="card kpi-manage-card" key={configuration.id}>
                 <header className="card-head">
                   <div>
-                    <h2>{configuration.kpi.name}</h2>
+                    <h2>
+                      <Link
+                        className="link-text"
+                        to={`/kpi/definitions/${configuration.kpi.id}`}
+                        aria-label={`Open KPI ${configuration.kpi.code} ${configuration.kpi.name}`}
+                      >
+                        {configuration.kpi.name}
+                      </Link>
+                    </h2>
                     <p className="mono">{configuration.kpi.code}</p>
                   </div>
-                  <Badge tone={configuration.enabled ? "blue" : "grey"}>
-                    {configuration.enabled ? "Enabled" : "Disabled"}
-                  </Badge>
+                  {canWrite && !selectingTargets ? (
+                    <ToggleSwitch
+                      checked={configuration.enabled}
+                      busy={Boolean(toggling[configuration.id])}
+                      onChange={(next) =>
+                        void toggleEnabled(configuration, next)
+                      }
+                      label={`${configuration.enabled ? "Disable" : "Enable"} ${configuration.kpi.code}`}
+                      onLabel="Enabled"
+                      offLabel="Disabled"
+                    />
+                  ) : (
+                    <Badge tone={configuration.enabled ? "blue" : "grey"}>
+                      {configuration.enabled ? "Enabled" : "Disabled"}
+                    </Badge>
+                  )}
                 </header>
                 <div className="card-pad">
                   <p>

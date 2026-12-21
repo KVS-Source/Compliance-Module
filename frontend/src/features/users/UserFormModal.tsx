@@ -414,11 +414,17 @@ export function UserFormModal({
             aria-describedby="user-departmentId-error"
           >
             <option value="">No department</option>
-            {departments.map((department) => (
-              <option key={department.id} value={department.id}>
-                {department.name}
-              </option>
-            ))}
+            {departments
+              .filter(
+                (department) =>
+                  department.status === "ACTIVE" ||
+                  department.id === values.departmentId,
+              )
+              .map((department) => (
+                <option key={department.id} value={department.id}>
+                  {department.name}
+                </option>
+              ))}
           </select>,
         )}
         {canAssignRole

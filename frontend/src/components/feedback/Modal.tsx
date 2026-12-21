@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, type PropsWithChildren, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 interface ModalProps {
   title: string;
@@ -22,7 +23,7 @@ export function Modal({ title, onClose, footer, wide, children }: PropsWithChild
       previous?.focus();
     };
   }, [onClose]);
-  return (
+  const content = (
     <div className="modal-layer" role="presentation" onMouseDown={(event) => {
       if (event.currentTarget === event.target) onClose();
     }}>
@@ -43,4 +44,7 @@ export function Modal({ title, onClose, footer, wide, children }: PropsWithChild
       </div>
     </div>
   );
+  return typeof document !== "undefined"
+    ? createPortal(content, document.body)
+    : content;
 }

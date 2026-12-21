@@ -176,10 +176,39 @@ export function ControlFormModal({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      loadMaster(() => masterDataApi.listUsers()),
-      loadMaster(() => masterDataApi.listDepartments()),
+      loadMaster(() =>
+        masterDataApi
+          .listUsers()
+          .then((items) =>
+            items.filter(
+              (item) =>
+                item.status === "ACTIVE" || item.id === control?.owner?.id,
+            ),
+          ),
+      ),
+      loadMaster(() =>
+        masterDataApi
+          .listDepartments()
+          .then((items) =>
+            items.filter(
+              (item) =>
+                item.status === "ACTIVE" ||
+                item.id === control?.department?.id,
+            ),
+          ),
+      ),
       mode === "create"
-        ? loadMaster(() => frameworkApi.list())
+        ? loadMaster(() =>
+            frameworkApi
+              .list()
+              .then((items) =>
+                items.filter(
+                  (item) =>
+                    item.status === "ACTIVE" &&
+                    item.adoption?.isActive !== false,
+                ),
+              ),
+          )
         : Promise.resolve({
             status: "ready" as const,
             items: [] as Framework[],
@@ -193,7 +222,7 @@ export function ControlFormModal({
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [mode, control?.department?.id, control?.owner?.id]);
 
   useEffect(() => {
     if (mode !== "create") return;

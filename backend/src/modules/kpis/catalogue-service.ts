@@ -1,4 +1,9 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { notFound } from "../../common/errors/app-error.js";
+import {
+  parseFrameworkMapping,
+  type MappableFramework,
+} from "./framework-mapping.js";
 
 /**
  * KPI Catalogue, Frequency Master and KPI Analytics.
@@ -19,6 +24,102 @@ const decimal = (value: Prisma.Decimal | null | undefined) =>
 /** Achievement rate over measured actuals; null when nothing is measured. */
 export const kpiAchievementRate = (measured: number, meetingTarget: number) =>
   measured === 0 ? null : Math.round((meetingTarget / measured) * 1000) / 10;
+
+/** Every definition field the catalogue and the KPI detail page present. */
+const definitionSelect = {
+  id: true,
+  code: true,
+  name: true,
+  description: true,
+  unit: true,
+  direction: true,
+  frequency: true,
+  status: true,
+  frameworkMapping: true,
+  defaultDataSource: true,
+  ownerSuggestion: true,
+} satisfies Prisma.KpiDefinitionSelect;
+
+const configurationSummarySelect = {
+  id: true,
+  kpiDefinitionId: true,
+  enabled: true,
+  status: true,
+  reviewFrequency: true,
+  productService: true,
+  owner: { select: { id: true, fullName: true } },
+  department: { select: { id: true, code: true, name: true } },
+} satisfies Prisma.KpiConfigurationSelect;
+
+type DefinitionRow = Prisma.KpiDefinitionGetPayload<{
+  select: typeof definitionSelect;
+}>;
+type ConfigurationSummaryRow = Prisma.KpiConfigurationGetPayload<{
+  select: typeof configurationSummarySelect;
+}>;
+
+/**
+ * One KPI as the catalogue presents it. The list and the single-KPI detail both
+ * build their entry here, so the two can never disagree about a KPI's code,
+ * owners, configuration status or declared framework mapping.
+ *
+ * `framework` is the clause list the Company *declared* for the KPI in the
+ * workbook, verbatim. It is not a governed control mapping — the traceability
+ * view keeps the two apart — and `frameworkLinks` only makes that declaration
+ * navigable. `perspective` stays `null`: the schema carries no such field and
+ * deriving one from the code prefix would put an unsupported claim on screen.
+ */
+const catalogueEntry = (
+  definition: DefinitionRow,
+  configured: readonly ConfigurationSummaryRow[],
+  frameworks: readonly MappableFramework[],
+) => {
+  const active = configured.filter(
+    (item) => item.enabled && item.status === "ACTIVE",
+  );
+  const owners = [
+    ...new Map(
+      configured
+        .filter((item) => item.owner !== null)
+        .map((item) => [item.owner.id, item.owner.fullName] as const),
+    ).values(),
+  ];
+  const departments = [
+    ...new Map(
+      configured
+        .filter((item) => item.department !== null)
+        .map((item) => [item.department!.id, item.department!.name] as const),
+    ).values(),
+  ];
+  return {
+    id: definition.id,
+    code: definition.code,
+    name: definition.name,
+    description: definition.description,
+    unit: definition.unit,
+    direction: definition.direction,
+    frequency: definition.frequency,
+    status: definition.status,
+    perspective: null,
+    framework: definition.frameworkMapping,
+    frameworkLinks: parseFrameworkMapping(
+      definition.frameworkMapping,
+      frameworks,
+    ),
+    defaultDataSource: definition.defaultDataSource,
+    ownerSuggestion: definition.ownerSuggestion,
+    configurationCount: configured.length,
+    activeConfigurationCount: active.length,
+    configurationStatus:
+      active.length > 0
+        ? ("ACTIVE" as const)
+        : configured.length > 0
+          ? ("CONFIGURED_INACTIVE" as const)
+          : ("NOT_CONFIGURED" as const),
+    owners,
+    departments,
+  };
+};
 
 export interface KpiAnalyticsFilters {
   readonly frequency?: string;
@@ -48,9 +149,25 @@ export class KpiCatalogueService {
    * claims a framework link that no governed control chain yet supports, which
    * is the gap an auditor needs to see rather than have papered over.
    */
-  async traceability(tenantId: string) {
+  async traceability(
+    tenantId: string,
+    filters: { definitionId?: string; period?: string } = {},
+  ) {
+    const where: Prisma.KpiActualWhereInput = {
+      tenantId,
+      deletedAt: null,
+      ...(filters.period ? { period: filters.period } : {}),
+      ...(filters.definitionId
+        ? {
+            configuration: {
+              deletedAt: null,
+              kpiDefinitionId: filters.definitionId,
+            },
+          }
+        : {}),
+    };
     const actuals = await this.db.kpiActual.findMany({
-      where: { tenantId, deletedAt: null },
+      where,
       select: {
         id: true,
         code: true,
@@ -164,11 +281,12 @@ export class KpiCatalogueService {
         },
       },
       orderBy: [{ submittedAt: "desc" }, { id: "asc" }],
-      take: 100,
+      ...(filters.definitionId ? {} : { take: 100 }),
     });
 
-    const uniqueById = <T extends { id: string }>(items: T[]) =>
-      [...new Map(items.map((item) => [item.id, item])).values()];
+    const uniqueById = <T extends { id: string }>(items: T[]) => [
+      ...new Map(items.map((item) => [item.id, item])).values(),
+    ];
 
     const rows = actuals.map((actual) => {
       const evidence = uniqueById(
@@ -313,87 +431,122 @@ export class KpiCatalogueService {
    * configured is shown as `NOT_CONFIGURED` rather than quietly omitted.
    */
   async catalogue(tenantId: string) {
-    const [definitions, configurations] = await Promise.all([
+    const [definitions, configurations, frameworks] = await Promise.all([
       this.db.kpiDefinition.findMany({
-        select: {
-          id: true,
-          code: true,
-          name: true,
-          description: true,
-          unit: true,
-          direction: true,
-          frequency: true,
-          status: true,
-        },
+        select: definitionSelect,
         orderBy: { code: "asc" },
       }),
       this.db.kpiConfiguration.findMany({
         where: { tenantId, deletedAt: null },
-        select: {
-          id: true,
-          kpiDefinitionId: true,
-          enabled: true,
-          status: true,
-          reviewFrequency: true,
-          productService: true,
-          owner: { select: { id: true, fullName: true } },
-          department: { select: { id: true, code: true, name: true } },
-        },
+        select: configurationSummarySelect,
       }),
+      this.mappableFrameworks(),
     ]);
 
-    const byDefinition = new Map<string, typeof configurations>();
+    const byDefinition = new Map<string, ConfigurationSummaryRow[]>();
     for (const configuration of configurations) {
       const list = byDefinition.get(configuration.kpiDefinitionId) ?? [];
       list.push(configuration);
       byDefinition.set(configuration.kpiDefinitionId, list);
     }
 
-    return definitions.map((definition) => {
-      const configured = byDefinition.get(definition.id) ?? [];
-      const active = configured.filter(
-        (item) => item.enabled && item.status === "ACTIVE",
-      );
-      const owners = [
-        ...new Map(
-          configured
-            .filter((item) => item.owner !== null)
-            .map((item) => [item.owner.id, item.owner.fullName] as const),
-        ).values(),
-      ];
-      const departments = [
-        ...new Map(
-          configured
-            .filter((item) => item.department !== null)
-            .map(
-              (item) => [item.department!.id, item.department!.name] as const,
-            ),
-        ).values(),
-      ];
-      return {
-        id: definition.id,
-        code: definition.code,
-        name: definition.name,
-        description: definition.description,
-        unit: definition.unit,
-        direction: definition.direction,
-        frequency: definition.frequency,
-        status: definition.status,
-        // The schema carries no perspective or framework link at definition
-        // level. Reported as absent rather than guessed from the code prefix.
-        perspective: null,
-        framework: null,
-        configurationCount: configured.length,
-        activeConfigurationCount: active.length,
-        configurationStatus:
-          active.length > 0
-            ? "ACTIVE"
-            : configured.length > 0
-              ? "CONFIGURED_INACTIVE"
-              : "NOT_CONFIGURED",
-        owners,
-        departments,
-      };
+    return definitions.map((definition) =>
+      catalogueEntry(
+        definition,
+        byDefinition.get(definition.id) ?? [],
+        frameworks,
+      ),
+    );
+  }
+
+  /**
+   * One KPI, for its detail page: the catalogue entry plus this Company's
+   * measured performance for it.
+   *
+   * The definition is a shared master, so an unknown id is a 404 but a
+   * definition this Company has never configured is not — it still opens, as
+   * "Not configured", exactly as the catalogue lists it. Everything
+   * Company-specific (configurations, actuals) is filtered by the tenant taken
+   * from the token. "Measured" uses `analyticsWhere`, so these totals are the
+   * same figures KPI Analytics and the dashboard report for this KPI.
+   */
+  async definitionDetail(tenantId: string, definitionId: string) {
+    const definition = await this.db.kpiDefinition.findUnique({
+      where: { id: definitionId },
+      select: definitionSelect,
+    });
+    if (!definition) throw notFound("KPI definition not found");
+
+    const base = this.analyticsWhere(tenantId, {});
+    const measuredWhere: Prisma.KpiActualWhereInput = {
+      ...base,
+      configuration: {
+        ...(base.configuration as Prisma.KpiConfigurationWhereInput),
+        kpiDefinitionId: definitionId,
+      },
+    };
+    const [configurations, frameworks, measured, meetingTarget, latest] =
+      await Promise.all([
+        this.db.kpiConfiguration.findMany({
+          where: { tenantId, deletedAt: null, kpiDefinitionId: definitionId },
+          select: configurationSummarySelect,
+        }),
+        this.mappableFrameworks(),
+        this.db.kpiActual.count({ where: measuredWhere }),
+        this.db.kpiActual.count({
+          where: { ...measuredWhere, targetMet: true },
+        }),
+        this.db.kpiActual.findFirst({
+          where: measuredWhere,
+          orderBy: [{ periodStart: "desc" }, { code: "asc" }],
+          select: {
+            id: true,
+            code: true,
+            period: true,
+            targetValueSnapshot: true,
+            actualValue: true,
+            variancePercentage: true,
+            ragStatus: true,
+            targetMet: true,
+            approvalStatus: true,
+          },
+        }),
+      ]);
+
+    return {
+      ...catalogueEntry(definition, configurations, frameworks),
+      summary: {
+        measured,
+        meetingTarget,
+        missingTarget: measured - meetingTarget,
+        achievementRate: kpiAchievementRate(measured, meetingTarget),
+        latest: latest
+          ? {
+              id: latest.id,
+              code: latest.code,
+              period: latest.period,
+              targetValue: decimal(latest.targetValueSnapshot),
+              actualValue: decimal(latest.actualValue),
+              variancePercentage: decimal(latest.variancePercentage),
+              ragStatus: latest.ragStatus,
+              targetMet: latest.targetMet,
+              approvalStatus: latest.approvalStatus,
+            }
+          : null,
+      },
+    };
+  }
+
+  /**
+   * The shared frameworks a declared KPI mapping can resolve to. Frameworks are
+   * a global master with no tenant column, so this carries no Company data —
+   * but a framework the Company has since switched off is still listed, because
+   * the declaration was made against it and hiding it would orphan the text.
+   */
+  private mappableFrameworks(): Promise<MappableFramework[]> {
+    return this.db.framework.findMany({
+      where: { status: "ACTIVE" },
+      select: { id: true, code: true, version: true },
     });
   }
 
@@ -472,9 +625,7 @@ export class KpiCatalogueService {
             : {}),
         },
         ...(filters.ownerId ? { ownerId: filters.ownerId } : {}),
-        ...(filters.departmentId
-          ? { departmentId: filters.departmentId }
-          : {}),
+        ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
       },
     };
   }
@@ -523,6 +674,7 @@ export class KpiCatalogueService {
               select: {
                 definition: {
                   select: {
+                    id: true,
                     code: true,
                     name: true,
                     unit: true,
@@ -627,6 +779,7 @@ export class KpiCatalogueService {
         period: actual.period,
         ragStatus: actual.ragStatus,
         approvalStatus: actual.approvalStatus,
+        definitionId: actual.configuration.definition.id,
         definitionCode: actual.configuration.definition.code,
         definitionName: actual.configuration.definition.name,
         unit: actual.configuration.definition.unit,

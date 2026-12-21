@@ -416,5 +416,24 @@ describe("Organisation masters write API", () => {
       });
       expect(audit).toMatchObject({ entityType: "UNIT" });
     });
+
+    it("rejects user-lifecycle statuses (INVITED, LOCKED) on departments, locations, and units", async () => {
+      const admin = await loginAs("admin001@example.test", "Admin001!Secure");
+      const auth = { Authorization: `Bearer ${admin.accessToken}` };
+
+      for (const path of ["departments", "locations", "units"]) {
+        for (const invalidStatus of ["INVITED", "LOCKED"]) {
+          await request(app)
+            .post(`/api/v1/organisation/${path}`)
+            .set(auth)
+            .send({
+              code: `BAD-${path.slice(0, 3).toUpperCase()}-${invalidStatus}`,
+              name: "Invalid status entity",
+              status: invalidStatus,
+            })
+            .expect(400);
+        }
+      }
+    });
   });
 });
