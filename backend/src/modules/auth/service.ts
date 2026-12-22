@@ -65,6 +65,7 @@ const userDto = (user: AuthUser, tenantId: string) => ({
       id: membership.tenant.id,
       code: membership.tenant.code,
       name: membership.tenant.name,
+      ...(membership.tenant.monthlyCatalogue ? { monthlyKpis: true } : {}),
     }))[0],
   companies: user.memberships
     .filter(

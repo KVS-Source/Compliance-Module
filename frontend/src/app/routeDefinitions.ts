@@ -334,11 +334,11 @@ const navigationRouteDefinitions: RouteDefinition[] = [
     "#kpi/actual-entry",
     "KPI Actual Entry",
     "KPI Management",
-    "Record KPI performance against an approved target.",
+    "Collect monthly numerators and denominators where configured or record performance against an approved target.",
     SquarePen,
     {
       permission: "kpis:read",
-      api: "GET /kpi-configurations · GET /kpi-targets · POST /kpi-actuals",
+      api: "GET /kpi-configurations · GET /kpi-targets · POST /kpi-actuals · GET/PUT /kpi-monthly",
     },
   ),
   live(

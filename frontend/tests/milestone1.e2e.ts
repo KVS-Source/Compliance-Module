@@ -1790,3 +1790,70 @@ test("an authenticated shell survives a transient refresh failure and recovers",
   await expect(page.getByText("Active KPI Configurations")).toBeVisible();
   expect(refreshRequests).toBe(3);
 });
+
+test("framework company status follows the saved switch across lists and reloads", async ({
+  page,
+}) => {
+  await installMockApi(page, true);
+  const master = frameworks[0]!;
+  let isActive = true;
+  let failSave = false;
+  await page.route("**/api/v1/frameworks**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const base = "/api/v1/frameworks";
+    if (path === base + "/" + master.id + "/adoption") {
+      if (failSave) {
+        return route.fulfill({
+          status: 409,
+          json: { success: false, error: { message: "Scope update rejected" } },
+        });
+      }
+      expect(request.method()).toBe("PUT");
+      isActive = request.postDataJSON().isActive;
+      return route.fulfill({
+        json: success({ framework: master, adoption: { isActive } }),
+      });
+    }
+    const framework = { ...master, adoption: { isActive } };
+    if (path === base) return route.fulfill({ json: success([framework]) });
+    if (path === base + "/" + master.id)
+      return route.fulfill({ json: success(framework) });
+    return route.fallback();
+  });
+
+  await page.goto("/master/frameworks");
+  const row = page.getByRole("row").filter({ hasText: master.code });
+  const toggle = row.getByRole("switch");
+  const active = row.getByText("ACTIVE", { exact: true });
+  const inactive = row.getByText("INACTIVE", { exact: true });
+  await expect(active).toBeVisible();
+  await toggle.click();
+  await expect(inactive).toHaveClass(/badge-grey/);
+  await expect(active).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByText("0 of 1 frameworks active")).toBeVisible();
+  const filter = page.getByLabel("Filter by status");
+  await filter.selectOption({ label: "Active in this Company" });
+  await expect(row).toHaveCount(0);
+  await filter.selectOption({ label: "Not in this Company's scope" });
+  await expect(inactive).toBeVisible();
+  await page.reload();
+  await expect(inactive).toBeVisible();
+  await page.goto("/master/frameworks/" + master.id + "/rules");
+  const summary = page.locator(".framework-summary");
+  await expect(summary.getByText("Not in scope")).toBeVisible();
+  await expect(summary.getByText("ACTIVE", { exact: true })).toHaveCount(0);
+  await page.goto("/compliance/frameworks");
+  await expect(inactive).toBeVisible();
+  failSave = true;
+  await toggle.click();
+  await expect(page.locator(".form-error")).toContainText("Scope update rejected");
+  await expect(inactive).toBeVisible();
+  failSave = false;
+  await toggle.click();
+  await expect(active).toHaveClass(/badge-green/);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.reload();
+  await expect(active).toBeVisible();
+});

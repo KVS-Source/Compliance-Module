@@ -1,3 +1,4 @@
+import { monthlyRoutes } from "../modules/kpis/monthly.js";
 import { Router } from "express";
 import type { PrismaClient } from "@prisma/client";
 import type { SharedMasterProvider } from "../providers/shared-master/provider.js";
@@ -222,6 +223,7 @@ export const apiRoutes = (
   );
   router.use("/access", accessRoutes(accessProfiles));
   router.use("/delegations", delegationRoutes(delegations));
+  router.use("/kpi-monthly", monthlyRoutes(db));
   router.use("/kpis", kpiCatalogueRoutes(kpiCatalogue));
   router.use("/reports", reportRoutes(reports));
   router.use("/kpi-definitions", kpiDefinitionRoutes(provider));

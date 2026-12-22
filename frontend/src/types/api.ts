@@ -268,6 +268,7 @@ export interface Company {
 }
 
 export interface CompanySummary {
+  monthlyKpis?: boolean;
   id: string;
   code: string;
   name: string;

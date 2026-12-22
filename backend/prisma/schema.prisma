@@ -219,6 +219,7 @@ enum AuditEventSource {
 }
 
 model Tenant {
+  monthlyCatalogue KpiMonthlyCatalogue?
   id                       String                 @id @default(uuid()) @db.Uuid
   code                     String                 @unique
   name                     String
@@ -292,6 +293,7 @@ model Tenant {
 }
 
 model User {
+  monthlyEntryUpdates KpiMonthlyEntry[]
   id                        String                 @id @default(uuid()) @db.Uuid
   code                      String                 @unique
   email                     String                 @unique
@@ -561,6 +563,7 @@ model OrgUnit {
 }
 
 model Framework {
+  monthlyCatalogues KpiMonthlyCatalogue[]
   id                String             @id @default(uuid()) @db.Uuid
   code              String
   name              String
@@ -1170,6 +1173,7 @@ model KpiGoal {
 }
 
 model KpiConfiguration {
+  monthlyEntries KpiMonthlyEntry[]
   id                String         @id @default(uuid()) @db.Uuid
   tenantId          String         @map("tenant_id") @db.Uuid
   kpiDefinitionId   String         @map("kpi_definition_id") @db.Uuid
@@ -2092,4 +2096,35 @@ model SyncRunItem {
 
   @@index([tenantId, syncRunId, outcome])
   @@map("sync_run_items")
+}
+
+/// Source references are tenant-specific and do not certify a framework mapping.
+model KpiMonthlyCatalogue {
+  tenantId       String    @id @map("tenant_id") @db.Uuid
+  frameworkId    String    @map("framework_id") @db.Uuid
+  source         String
+  specifications Json
+  sourceIndex    Json      @map("source_index")
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  framework      Framework @relation(fields: [frameworkId], references: [id], onDelete: Restrict)
+
+  @@map("kpi_monthly_catalogues")
+}
+
+/// Raw collection is independent of approved targets and the actual approval flow.
+model KpiMonthlyEntry {
+  tenantId        String           @map("tenant_id") @db.Uuid
+  configurationId String           @map("configuration_id") @db.Uuid
+  month           String
+  numerator       Decimal          @db.Decimal(18, 4)
+  denominator     Decimal?         @db.Decimal(18, 4)
+  result          Decimal          @db.Decimal(26, 6)
+  version         Int              @default(1)
+  updatedById     String           @map("updated_by_id") @db.Uuid
+  updatedAt       DateTime         @updatedAt @default(now()) @map("updated_at") @db.Timestamptz(6)
+  updatedBy       User             @relation(fields: [updatedById], references: [id], onDelete: Restrict)
+  configuration   KpiConfiguration @relation(fields: [tenantId, configurationId], references: [tenantId, id], onDelete: Restrict)
+
+  @@id([tenantId, month, configurationId])
+  @@map("kpi_monthly_entries")
 }
