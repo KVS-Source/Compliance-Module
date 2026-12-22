@@ -20,7 +20,13 @@ export class AuthRepository {
     return this.db.user.findUnique({
       where: { email },
       include: {
-        memberships: { include: { tenant: true } },
+        memberships: {
+          include: {
+            tenant: {
+              include: { monthlyCatalogue: { select: { tenantId: true } } },
+            },
+          },
+        },
         roles: {
           include: {
             role: {
@@ -36,7 +42,13 @@ export class AuthRepository {
     return this.db.user.findUnique({
       where: { id },
       include: {
-        memberships: { include: { tenant: true } },
+        memberships: {
+          include: {
+            tenant: {
+              include: { monthlyCatalogue: { select: { tenantId: true } } },
+            },
+          },
+        },
         roles: {
           include: {
             role: {

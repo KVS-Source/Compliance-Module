@@ -25,7 +25,7 @@ import {
   auditTimingText,
 } from "./auditSchedule";
 
-/** Scope filter values. Kept separate from the shared-master status filter. */
+/** The catalogue lists active masters. Company status comes from adoption. */
 const SCOPE_FILTERS = [
   "All Company scopes",
   "Active in this Company",
@@ -42,7 +42,6 @@ export function FrameworksPage({
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("All Statuses");
   const [scope, setScope] = useState<string>(SCOPE_FILTERS[0]);
   const companyKey = `${user?.activeCompany.id ?? ""}:${contextVersion}`;
   const resource = useApiResource(frameworkApi.list, [companyKey]);
@@ -122,13 +121,12 @@ export function FrameworksPage({
         const active = isActiveFor(entry);
         return (
           (!search || text.includes(search.toLowerCase())) &&
-          (status === "All Statuses" || entry.status === status) &&
           (scope === SCOPE_FILTERS[0] ||
             (scope === SCOPE_FILTERS[1] && active) ||
             (scope === SCOPE_FILTERS[2] && !active))
         );
       }),
-    [resource.data, search, status, scope, isActiveFor],
+    [resource.data, search, scope, isActiveFor],
   );
 
   const activeCount = (resource.data ?? []).filter(isActiveFor).length;
@@ -156,7 +154,16 @@ export function FrameworksPage({
       label: "Scope",
       render: () => <Badge tone="purple">Shared master</Badge>,
     },
-    { key: "status", label: "Status", render: (row) => <Badge>{row.status}</Badge> },
+    {
+      key: "status",
+      label: "Company status",
+      render: (row) =>
+        isActiveFor(row) ? (
+          <Badge tone="green">ACTIVE</Badge>
+        ) : (
+          <Badge tone="grey">INACTIVE</Badge>
+        ),
+    },
     {
       key: "adoption",
       label: "Active in this Company",
@@ -201,8 +208,9 @@ export function FrameworksPage({
         value={search}
         onChange={setSearch}
         placeholder="Search frameworks or versions…"
-        status={status}
-        onStatusChange={setStatus}
+        status={scope}
+        statusOptions={SCOPE_FILTERS}
+        onStatusChange={setScope}
       />
       {!selectingRules ? (
         <section className="card framework-scope-bar">
@@ -216,20 +224,6 @@ export function FrameworksPage({
                 : "Framework scope is set by a Company Administrator or Compliance Manager."}
             </p>
           </div>
-          <label className="field">
-            <span>Company scope</span>
-            <select
-              className="control"
-              value={scope}
-              onChange={(event) => setScope(event.target.value)}
-            >
-              {SCOPE_FILTERS.map((entry) => (
-                <option key={entry} value={entry}>
-                  {entry}
-                </option>
-              ))}
-            </select>
-          </label>
         </section>
       ) : null}
       {failure ? (
@@ -417,7 +411,7 @@ export function FrameworkRulesPage() {
           } satisfies Column<FrameworkRule>,
         ]
       : []),
-    { key: "status", label: "Status", render: (row) => <Badge>{row.status}</Badge> },
+    { key: "status", label: "Rule status", render: (row) => <Badge>{row.status}</Badge> },
   ];
 
   return (
@@ -524,8 +518,9 @@ export function FrameworkRulesPage() {
                     : "Not in this Company's scope"}
                 </Badge>
               )
-            ) : null}
-            <Badge>{resource.data.framework.status}</Badge>
+            ) : (
+              <Badge>{resource.data.framework.status}</Badge>
+            )}
           </section>
           {adoptionError ? (
             <div className="form-error" role="alert">

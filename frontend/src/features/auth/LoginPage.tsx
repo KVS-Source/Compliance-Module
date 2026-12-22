@@ -5,7 +5,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { GENBIOCA_LOGO } from "../../assets/branding";
 import { Modal } from "../../components/feedback/Modal";
 import { useAuth } from "../../context/AuthContext";
@@ -13,7 +13,6 @@ import { takeAuthNotice } from "./authNotice";
 
 export function LoginPage() {
   const { user, login } = useAuth();
-  const navigate = useNavigate();
   // Set when arriving from a successful self-service password change. Read once
   // on mount so a later sign-in does not resurface it.
   const [notice, setNotice] = useState(() => takeAuthNotice());
@@ -30,7 +29,7 @@ export function LoginPage() {
     if (email || password) setNotice("");
   }, [email, notice, password]);
 
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Navigate to={user.activeCompany.monthlyKpis && user.permissions.includes("kpis:read") ? "/kpi/actual-entry" : "/dashboard"} replace />;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -46,7 +45,6 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(email.trim(), password);
-      navigate("/dashboard", { replace: true });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Sign in failed.");
     } finally {

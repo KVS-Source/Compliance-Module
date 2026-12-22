@@ -7,6 +7,8 @@ import { useAuth } from "../../context/AuthContext";
 import { useTenant } from "../../context/TenantContext";
 import { useToast } from "../../context/ToastContext";
 import { useApiResource } from "../../hooks/useApiResource";
+import { MonthlyEntry } from "./MonthlyEntry";
+import { Link, useSearchParams } from "react-router-dom";
 import { KpiActualGrid } from "./KpiActualGrid";
 import { kpiApi } from "../../services/kpiApi";
 import type { KpiActual, KpiConfiguration, KpiTarget } from "../../types/api";
@@ -70,6 +72,14 @@ const riskOutcomeCopy = (actual: KpiActual) => {
 };
 
 export function KpiActualEntryPage() {
+  const { user } = useAuth();
+  const [params] = useSearchParams();
+  if (user?.activeCompany.monthlyKpis && params.get("mode") !== "targets")
+    return <MonthlyEntry key={user.activeCompany.id} />;
+  return <TargetEntry />;
+}
+
+function TargetEntry() {
   const { user, hasPermission } = useAuth();
   const { contextVersion } = useTenant();
   const { showToast } = useToast();
@@ -198,6 +208,7 @@ export function KpiActualEntryPage() {
         connected
         actions={
           <div className="mode-switch" role="group" aria-label="Entry mode">
+            {user?.activeCompany.monthlyKpis && <Link className="btn btn-secondary" to="/kpi/actual-entry">Monthly</Link>}
             <button
               className={`btn ${mode === "single" ? "btn-primary" : "btn-secondary"}`}
               type="button"

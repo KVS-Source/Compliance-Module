@@ -131,7 +131,7 @@ export function DashboardPage() {
               type="button"
               onClick={() => navigate("/kpi/actual-entry")}
             >
-              <CircleGauge size={16} /> Record KPI Actual
+              <CircleGauge size={16} /> {user?.activeCompany.monthlyKpis ? "Monthly KPI entry" : "Record KPI Actual"}
             </button>
           </>
         }

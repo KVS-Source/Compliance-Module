@@ -79,6 +79,7 @@ async function installKpiActualMock(
   page: Page,
   options: {
     permissions: string[];
+    monthlyKpis?: boolean;
     mode?:
       | "success-met"
       | "success-miss"
@@ -102,7 +103,9 @@ async function installKpiActualMock(
     status: "ACTIVE",
     lastLogin: null,
     permissions: options.permissions,
-    activeCompany: company,
+    activeCompany: options.monthlyKpis
+      ? { ...company, monthlyKpis: true }
+      : company,
     companies: [company],
   });
 
@@ -411,4 +414,100 @@ test.describe("KPI actual entry UI", () => {
       error: { code: "FORBIDDEN" },
     });
   });
+});
+
+test("monthly entry validates inputs and reloads a saved ratio", async ({
+  page,
+}) => {
+  await installKpiActualMock(page, {
+    monthlyKpis: true,
+    permissions: ["kpis:read", "kpi-actual:write"],
+  });
+  let savedMonth = "";
+  await page.route("**/api/v1/kpi-monthly*", async (route) => {
+    const request = route.request();
+    if (request.method() === "PUT") {
+      const body = request.postDataJSON();
+      savedMonth = body.month;
+      expect(body.rows).toEqual([
+        {
+          configurationId: configuration.id,
+          numerator: "2",
+          denominator: "8",
+          version: 0,
+        },
+      ]);
+      return route.fulfill({ json: success([]) });
+    }
+    const month = new URL(request.url()).searchParams.get("month");
+    const saved =
+      savedMonth === month
+        ? {
+            numerator: "2",
+            denominator: "8",
+            version: 1,
+            result: "25",
+            updatedAt: "2026-12-01T00:00:00Z",
+            updatedBy: { fullName: "User 001" },
+          }
+        : null;
+    return route.fulfill({
+      json: success({
+        month,
+        months: savedMonth ? [savedMonth] : [],
+        index: [],
+        source: "Test table",
+        framework: { name: "Framework 001", version: "6" },
+        rows: [
+          {
+            ...configuration.kpi,
+            id: configuration.id,
+            department: "Department 001",
+            reference: "Ref 001",
+            formula: "PERCENT",
+            owner: "User 001",
+            numerator: "Score achieved",
+            denominator: "Maximum score",
+            saved,
+          },
+        ],
+      }),
+    });
+  });
+  await page.goto("/kpi/actual-entry");
+  const a = page.getByLabel("KPI-001 numerator");
+  const b = page.getByLabel("KPI-001 denominator");
+  const save = page.getByRole("button", { name: "Save month" });
+  await a.fill("2");
+  await b.fill("0");
+  await save.click();
+  await expect(page.getByText(/greater than zero/).first()).toBeVisible();
+  expect(savedMonth).toBe("");
+  await b.fill("8");
+  await expect(page.locator(".monthly-result output")).toHaveText("25");
+  await save.click();
+  await expect(page.getByText(/Saved by User 001/)).toBeVisible();
+  await page.reload();
+  await expect(a).toHaveValue("2");
+  await expect(b).toHaveValue("8");
+  await expect(save).toBeDisabled();
+});
+
+test("monthly entry explains a framework switched off by the company", async ({ page }) => {
+  await installKpiActualMock(page, {
+    monthlyKpis: true,
+    permissions: ["kpis:read", "frameworks:read", "frameworks:adopt"],
+  });
+  await page.route("**/api/v1/kpi-monthly*", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { success: false, error: { code: "FRAMEWORK_DISABLED", message: "Inactive" } },
+    }),
+  );
+  await page.goto("/kpi/actual-entry");
+  await expect(page.getByText("Monthly KPI entry is inactive for this company")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Framework Master" })).toHaveAttribute(
+    "href", "/master/frameworks",
+  );
+  await expect(page.getByText("Data could not be loaded")).toHaveCount(0);
 });

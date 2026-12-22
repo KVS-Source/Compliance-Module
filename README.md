@@ -35,6 +35,10 @@ the API.
 Node.js 22 LTS with npm (engines allow Node 20+), Docker with Compose V2 or managed
 PostgreSQL 16, and a current browser. Hosted use requires HTTPS.
 
+For a laptop-independent team review, see the [free hosting and NABH setup
+guide](docs/release/free-hosting-nabh.md). It covers persistent storage,
+one-time catalogue import and checks for monthly KPI entry.
+
 ## First installation
 
 From the repository root:
@@ -196,7 +200,7 @@ it does not authorize or implement a major-version migration.
 ## Structure and handoff
 
 Run only `frontend/` and `backend/`. The backend contains the authoritative Prisma
-schema and 26 migrations. `scripts/` contains setup and verification commands.
+schema and migrations. `scripts/` contains setup and verification commands.
 Compose and `deploy/` provide deployment templates. `legacy/` and prototype
 assets are retained references, not alternate runtimes.
 

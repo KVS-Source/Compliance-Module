@@ -42,6 +42,7 @@ const ALL_INTEGRATION_FILES = [
   "tests/organisation-write.test.ts",
   "tests/kpi-management.test.ts",
   "tests/kpi-actuals.test.ts",
+  "tests/monthly-kpi-api.test.ts",
   "tests/kpi-approval.test.ts",
   "tests/kpi-actual-revision-api.test.ts",
   "tests/risk-workflow.test.ts",
